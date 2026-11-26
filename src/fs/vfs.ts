@@ -73,10 +73,6 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     return { parent, name };
   }
 
-  private now(): number {
-    return Date.now();
-  }
-
   private async lock(index: InodeIndex, owner: string): Promise<void> {
     try {
       while (!(await this.locks.tryLock(index, owner))) {
@@ -112,7 +108,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
             const inode = await sb.getInode(existing);
             if (inode.kind !== "file") throw new IsDirectoryError(path);
             inode.size = await inode.addressSpaceOperations.put(data);
-            inode.modifiedTime = this.now();
+            inode.modifiedTime = Date.now();
             await sb.writeInode(inode);
           } finally {
             await this.unlock(existing, owner);
@@ -123,7 +119,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
         created.size = await created.addressSpaceOperations.put(data);
         await sb.writeInode(created);
         parent.namespaceOperations.create(name, created.index);
-        parent.modifiedTime = this.now();
+        parent.modifiedTime = Date.now();
         await sb.writeInode(parent);
       } finally {
         await this.unlock(parent.index, owner);
@@ -147,7 +143,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
         }
         const created = await sb.createInode("dir", "rwxr-xr-x");
         parent.namespaceOperations.create(name, created.index);
-        parent.modifiedTime = this.now();
+        parent.modifiedTime = Date.now();
         await sb.writeInode(parent);
       } finally {
         await this.unlock(parent.index, owner);
@@ -169,7 +165,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
             throw new DirectoryNotEmptyError(path);
           }
           parent.namespaceOperations.delete(name);
-          parent.modifiedTime = this.now();
+          parent.modifiedTime = Date.now();
           await sb.writeInode(parent);
         } finally {
           await this.unlock(index, owner);
@@ -216,8 +212,8 @@ export class VirtualFileSystem implements IVirtualFileSystem {
 
         dstParent.namespaceOperations.create(dst.name, index);
         src.parent.namespaceOperations.delete(src.name);
-        src.parent.modifiedTime = this.now();
-        dstParent.modifiedTime = this.now();
+        src.parent.modifiedTime = Date.now();
+        dstParent.modifiedTime = Date.now();
         await sb.writeInode(dstParent);
         if (!sameDir) await sb.writeInode(src.parent);
       } finally {
@@ -250,7 +246,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       await this.lock(inode.index, owner);
       try {
         inode.permission = mode;
-        inode.modifiedTime = this.now();
+        inode.modifiedTime = Date.now();
         await sb.writeInode(inode);
       } finally {
         await this.unlock(inode.index, owner);

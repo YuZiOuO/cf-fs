@@ -20,22 +20,15 @@ export const parseIfHeader = (header: string): IfHeader => {
   const skipSpace = () => {
     while (index < value.length && /\s/.test(value[index])) index += 1;
   };
-  const parseTag = () => {
-    const start = index;
-    index += 1;
-    while (index < value.length && value[index] !== ">") index += 1;
-    if (index === value.length) throw invalidIf();
-    const token = value.slice(start + 1, index);
-    index += 1;
-    return token;
+  const parseDelimited = (close: string) => {
+    const end = value.indexOf(close, index + 1);
+    if (end === -1) throw invalidIf();
+    const content = value.slice(index + 1, end);
+    index = end + 1;
+    return content;
   };
   const parseEtag = (): EntityTag => {
-    const start = index + 1;
-    index += 1;
-    while (index < value.length && value[index] !== "]") index += 1;
-    if (index === value.length) throw invalidIf();
-    const etag = value.slice(start, index);
-    index += 1;
+    const etag = parseDelimited("]");
     if (!/^(?:W\/)?"/.test(etag) || !etag.endsWith('"')) throw invalidIf();
     return etag as EntityTag;
   };
@@ -53,7 +46,7 @@ export const parseIfHeader = (header: string): IfHeader => {
     if (value[index] === "<")
       return {
         kind: "state-token",
-        token: parseTag(),
+        token: parseDelimited(">"),
         ...(not ? { not } : {}),
       };
     if (value[index] === "[")
@@ -82,7 +75,7 @@ export const parseIfHeader = (header: string): IfHeader => {
     return { ...(resource ? { resource } : {}), conditions };
   };
   const parseResource = (): Path => {
-    const tag = parseTag();
+    const tag = parseDelimited(">");
     try {
       const pathname = tag.startsWith("/") ? tag : new URL(tag).pathname;
       return decodePath(pathname);
@@ -116,16 +109,14 @@ export const ifHeaderMatches = async (
     const resource = list.resource ?? requestPath;
     const context = await contextFor(resource);
     if (
-      list.conditions
-        .map((condition) => {
-          const matches =
-            condition.kind === "entity-tag"
-              ? context.etag === condition.etag
-              : condition.token !== "DAV:no-lock" &&
-                context.lockTokens.has(condition.token);
-          return condition.not ? !matches : matches;
-        })
-        .every(Boolean)
+      list.conditions.every((condition) => {
+        const matches =
+          condition.kind === "entity-tag"
+            ? context.etag === condition.etag
+            : condition.token !== "DAV:no-lock" &&
+              context.lockTokens.has(condition.token);
+        return condition.not ? !matches : matches;
+      })
     )
       return true;
   }

@@ -28,50 +28,51 @@ const ALLOW =
   "OPTIONS, PROPFIND, PROPPATCH, GET, HEAD, PUT, DELETE, MKCOL, COPY, MOVE, LOCK, UNLOCK";
 const DAV = "1, 2, extended-mkcol";
 
-const isLockedWithoutToken = async (
-  locks: Locks,
-  path: Path,
-  ifHeader: string | undefined,
-) => {
-  const active = await locks.getLocks(path);
-  if (!active.length) return false;
-  if (!ifHeader) return true;
-  const header = parseIfHeader(ifHeader);
-  const submitted = header.flatMap((list) =>
-    list.conditions.flatMap((condition) =>
-      condition.kind === "state-token" ? [condition.token] : [],
-    ),
-  );
-  return !submitted.some((token) =>
-    active.some((lock) => lock.token === token),
-  );
-};
+const util = {
+  isLockedWithoutToken: async (
+    locks: Locks,
+    path: Path,
+    ifHeader: string | undefined,
+  ) => {
+    const active = await locks.getLocks(path);
+    if (!active.length) return false;
+    if (!ifHeader) return true;
+    const submitted = parseIfHeader(ifHeader).flatMap((list) =>
+      list.conditions.flatMap((condition) =>
+        condition.kind === "state-token" ? [condition.token] : [],
+      ),
+    );
+    return !submitted.some((token) =>
+      active.some((lock) => lock.token === token),
+    );
+  },
 
-const copyResource = async (
-  source: Resource,
-  destination: Resource,
-  recursive: boolean,
-) => {
-  const info = await source.stat();
-  if (!info) throw new NotFoundError(source.path);
-  if (info.kind === "collection") {
-    const names = await source.fs.list(source.path);
-    await destination.createCollection();
-    if (recursive)
-      for (const name of names)
-        await copyResource(
-          source.resolve(join(source.path, name)),
-          destination.resolve(join(destination.path, name)),
-          recursive,
-        );
-  } else {
-    await destination.writeFile(await source.readFile());
-  }
-  for (const [name, value] of Object.entries(
-    await source.fs.listXAttrs(source.path),
-  ))
-    if (name.startsWith(propertyXattrPrefix) && value)
-      await destination.fs.setXAttr(destination.path, name, value);
+  copyResource: async (
+    source: Resource,
+    destination: Resource,
+    recursive: boolean,
+  ): Promise<void> => {
+    const info = await source.stat();
+    if (!info) throw new NotFoundError(source.path);
+    if (info.kind === "collection") {
+      const names = await source.fs.list(source.path);
+      await destination.createCollection();
+      if (recursive)
+        for (const name of names)
+          await util.copyResource(
+            source.resolve(join(source.path, name)),
+            destination.resolve(join(destination.path, name)),
+            recursive,
+          );
+    } else {
+      await destination.writeFile(await source.readFile());
+    }
+    for (const [name, value] of Object.entries(
+      await source.fs.listXAttrs(source.path),
+    ))
+      if (name.startsWith(propertyXattrPrefix) && value)
+        await destination.fs.setXAttr(destination.path, name, value);
+  },
 };
 
 export const rfc4918 = new Hono<Env>();
@@ -137,7 +138,13 @@ rfc4918.on("PROPPATCH", "*", async (c) => {
   if (!isValidXml(body)) return c.text("Invalid XML", 400);
   const info = await resource.stat();
   if (!info) return c.text("Not Found", 404);
-  if (await isLockedWithoutToken(c.get("dav").locks, path, c.req.header("if")))
+  if (
+    await util.isLockedWithoutToken(
+      c.get("dav").locks,
+      path,
+      c.req.header("if"),
+    )
+  )
     return c.text("Resource is locked", 423);
   let propstats;
   try {
@@ -163,14 +170,12 @@ rfc4918.on(["GET", "HEAD"], "*", async (c) => {
   if (rangeHeader) {
     const ranges = rangeParser(info.contentLength, rangeHeader);
     if (
-      ranges === -1 ||
-      ranges === -2 ||
+      typeof ranges === "number" ||
       ranges.type.toLowerCase() !== "bytes" ||
       ranges.length !== 1
     )
       return c.body(null, 416);
-    const [parsed] = ranges;
-    range = { start: parsed.start, end: parsed.end };
+    range = ranges[0];
   }
   const etag = await resource.etag();
   const status = range ? 206 : 200;
@@ -237,14 +242,7 @@ rfc4918.put("*", async (c) => {
     )
       return c.body(null, 412);
   } else if (locks.length) return c.text("Resource is locked", 423);
-  const etag = await resource.writeFile(
-    c.req.raw.body ??
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.close();
-        },
-      }),
-  );
+  const etag = await resource.writeFile(c.req.raw.body ?? new Uint8Array(0));
   return c.body(null, existing ? 204 : 201, {
     ETag: etag,
     ...(existing ? {} : { Location: c.req.url }),
@@ -255,7 +253,7 @@ rfc4918.delete("*", async (c) => {
   const path = c.get("path");
   if (path === "/") return c.text("Cannot delete root collection", 403);
   const dav = c.get("dav");
-  if (await isLockedWithoutToken(dav.locks, path, c.req.header("if")))
+  if (await util.isLockedWithoutToken(dav.locks, path, c.req.header("if")))
     return c.text("Resource is locked", 423);
   try {
     await dav.resource(path).delete();
@@ -286,7 +284,11 @@ rfc4918.on(["COPY", "MOVE"], "*", async (c) => {
   const isMove = c.req.method === "MOVE";
   if (
     isMove &&
-    (await isLockedWithoutToken(dav.locks, source.path, c.req.header("if")))
+    (await util.isLockedWithoutToken(
+      dav.locks,
+      source.path,
+      c.req.header("if"),
+    ))
   )
     return c.text("Resource is locked", 423);
   const depth = (c.req.header("depth") ?? "infinity").toLowerCase();
@@ -305,7 +307,11 @@ rfc4918.on(["COPY", "MOVE"], "*", async (c) => {
   if (existing && !overwrite) return c.text("Destination exists", 412);
   if (
     existing &&
-    (await isLockedWithoutToken(dav.locks, destination, c.req.header("if")))
+    (await util.isLockedWithoutToken(
+      dav.locks,
+      destination,
+      c.req.header("if"),
+    ))
   )
     return c.text("Resource is locked", 423);
   if (destination === source.path || destination.startsWith(source.path + "/"))
@@ -314,7 +320,7 @@ rfc4918.on(["COPY", "MOVE"], "*", async (c) => {
   try {
     if (isMove) await source.moveTo(destinationResource);
     else
-      await copyResource(
+      await util.copyResource(
         source,
         destinationResource,
         sourceInfo.kind === "collection" && depth !== "0",
@@ -388,7 +394,7 @@ rfc4918.on("LOCK", "*", async (c) => {
       token ? 412 : 423,
     );
   return c.body(lockResponse(lock), existing ? 200 : 201, {
-    "Content-Type": "application/xml; charset=utf-8",
+    ...XML,
     ...(token ? {} : { "Lock-Token": `<${lock.token}>` }),
     Timeout:
       lock.timeout === undefined || lock.timeout === "infinite"

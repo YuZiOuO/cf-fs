@@ -21,27 +21,27 @@ interface StoredLock {
   owner?: string;
 }
 
-const isActive = (lock: StoredLock) =>
-  lock.expiresAt === null || lock.expiresAt > Date.now();
+const util = {
+  isActive: (lock: StoredLock) =>
+    lock.expiresAt === null || lock.expiresAt > Date.now(),
 
-const toLock = (lock: StoredLock): Lock => ({
-  token: lock.token,
-  scope: lock.scope,
-  depth: lock.depth,
-  ...(lock.expiresAt === null
-    ? {}
-    : {
-        timeout: Math.max(0, Math.ceil((lock.expiresAt - Date.now()) / 1000)),
-      }),
-  ...(lock.owner ? { owner: parseProperty(lock.owner).element } : {}),
-});
+  toLock: (lock: StoredLock): Lock => ({
+    token: lock.token,
+    scope: lock.scope,
+    depth: lock.depth,
+    ...(lock.expiresAt !== null && {
+      timeout: Math.max(0, Math.ceil((lock.expiresAt - Date.now()) / 1000)),
+    }),
+    ...(lock.owner && { owner: parseProperty(lock.owner).element }),
+  }),
 
-const ancestors = (path: Path): Path[] => {
-  const chain: Path[] = [];
-  for (let current = path; ; current = dirname(current) || "/") {
-    chain.push(current);
-    if (current === "/") return chain;
-  }
+  ancestors: (path: Path): Path[] =>
+    path === "/" ? ["/"] : [path, ...util.ancestors(dirname(path) || "/")],
+
+  expiry: (timeout: Lock["timeout"]) =>
+    timeout === undefined || timeout === "infinite"
+      ? null
+      : Date.now() + timeout * 1000,
 };
 
 export class Locks {
@@ -57,15 +57,13 @@ export class Locks {
 
   async getLocks(path: Path): Promise<Lock[]> {
     const chain = await Promise.all(
-      ancestors(path).map(async (ancestor) => ({
-        ancestor,
-        locks: (await this.read(ancestor)).filter(isActive),
-      })),
+      util.ancestors(path).map((p) => this.read(p)),
     );
-    return chain.flatMap(({ ancestor, locks }) =>
+    return chain.flatMap((locks, index) =>
       locks
-        .filter((lock) => ancestor === path || lock.depth === "infinity")
-        .map(toLock),
+        .filter(util.isActive)
+        .filter((lock) => index === 0 || lock.depth === "infinity")
+        .map(util.toLock),
     );
   }
 
@@ -79,17 +77,14 @@ export class Locks {
       token: `urn:uuid:${crypto.randomUUID()}` as LockToken,
       scope: request.scope,
       depth: request.depth,
-      expiresAt:
-        request.timeout === undefined || request.timeout === "infinite"
-          ? null
-          : Date.now() + request.timeout * 1000,
-      ...(request.owner
-        ? { owner: serializeProperty({ element: request.owner }) }
-        : {}),
+      expiresAt: util.expiry(request.timeout),
+      ...(request.owner && {
+        owner: serializeProperty({ element: request.owner }),
+      }),
     };
-    const own = (await this.read(path)).filter(isActive);
+    const own = (await this.read(path)).filter(util.isActive);
     await this.fs.setXAttr(path, LOCK_XATTR, JSON.stringify([...own, created]));
-    return toLock(created);
+    return util.toLock(created);
   }
 
   async refresh(
@@ -97,31 +92,24 @@ export class Locks {
     token: LockToken,
     timeout?: Lock["timeout"],
   ): Promise<Lock | null> {
-    for (const ancestor of ancestors(path)) {
+    for (const ancestor of util.ancestors(path)) {
       const locks = await this.read(ancestor);
-      const index = locks.findIndex((lock) => lock.token === token);
-      if (index < 0) continue;
-      const lock = locks[index];
+      const lock = locks.find((lock) => lock.token === token);
+      if (!lock) continue;
       if (ancestor !== path && lock.depth !== "infinity") continue;
-      const updated: StoredLock = {
-        ...lock,
-        expiresAt:
-          timeout === undefined || timeout === "infinite"
-            ? null
-            : Date.now() + timeout * 1000,
-      };
-      locks[index] = updated;
+      const updated = { ...lock, expiresAt: util.expiry(timeout) };
+      locks[locks.indexOf(lock)] = updated;
       await this.fs.setXAttr(ancestor, LOCK_XATTR, JSON.stringify(locks));
-      return toLock(updated);
+      return util.toLock(updated);
     }
     return null;
   }
 
   async unlock(path: Path, token: LockToken): Promise<void> {
     const locks = await this.read(path);
-    if (!locks.some((lock) => lock.token === token))
-      throw new HTTPException(400, { message: "Lock token does not match" });
     const remaining = locks.filter((lock) => lock.token !== token);
+    if (remaining.length === locks.length)
+      throw new HTTPException(400, { message: "Lock token does not match" });
     await this.fs.setXAttr(
       path,
       LOCK_XATTR,
