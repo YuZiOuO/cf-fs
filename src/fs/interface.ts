@@ -19,7 +19,10 @@ export type InodeBase = {
 export interface FileInode extends InodeBase {
   readonly kind: "file";
   addressSpaceOperations: {
-    read(): Promise<ReadableStream<Uint8Array>>;
+    read(range?: {
+      offset: number;
+      length: number;
+    }): Promise<ReadableStream<Uint8Array>>;
     put(data: ReadableStream<Uint8Array>): Promise<number>;
   };
 }
@@ -61,7 +64,10 @@ export interface VirtualFileSystem {
 
   userOperations: {
     write(path: Dentry, data: ReadableStream<Uint8Array>): Promise<void>;
-    read(path: Dentry): Promise<ReadableStream<Uint8Array>>;
+    read(
+      path: Dentry,
+      range?: { offset: number; length: number },
+    ): Promise<ReadableStream<Uint8Array>>;
     mkdir(path: Dentry): Promise<void>;
     remove(path: Dentry): Promise<void>;
     move(from: Dentry, to: Dentry): Promise<void>;

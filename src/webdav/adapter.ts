@@ -158,29 +158,19 @@ class VfsResource implements Resource {
   }
 
   async getStream(range?: { start: number; end: number }) {
-    const stream = await this.fs.read(this.path).catch((err) => {
-      if (err instanceof NotFoundError || err instanceof NotDirectoryError)
-        throw new ResourceNotFoundError(err.message);
-      if (err instanceof IsDirectoryError)
-        throw new MethodNotSupportedError(err.message);
-      throw err;
-    });
-    if (!range) return Readable.from(stream ?? [], { objectMode: false });
-    return Readable.from(
-      (async function* () {
-        let offset = 0;
-        for await (const chunk of stream ?? []) {
-          if (offset + chunk.length > range.start)
-            yield chunk.subarray(
-              Math.max(0, range.start - offset),
-              range.end + 1 - offset,
-            );
-          offset += chunk.length;
-          if (offset > range.end) break;
-        }
-      })(),
-      { objectMode: false },
-    );
+    const stream = await this.fs
+      .read(
+        this.path,
+        range && { offset: range.start, length: range.end - range.start + 1 },
+      )
+      .catch((err) => {
+        if (err instanceof NotFoundError || err instanceof NotDirectoryError)
+          throw new ResourceNotFoundError(err.message);
+        if (err instanceof IsDirectoryError)
+          throw new MethodNotSupportedError(err.message);
+        throw err;
+      });
+    return Readable.from(stream ?? [], { objectMode: false });
   }
 
   async setStream(input: Readable) {

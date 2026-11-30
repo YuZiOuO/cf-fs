@@ -181,10 +181,10 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       }
     },
 
-    read: async (path: Dentry): Promise<ReadableStream<Uint8Array>> => {
+    read: async (path: Dentry, range?: { offset: number; length: number }) => {
       const { inode } = (await this.resolve(path)).at(-1)!;
       if (inode.kind !== "file") throw new IsDirectoryError(path);
-      return inode.addressSpaceOperations.read();
+      return inode.addressSpaceOperations.read(range);
     },
 
     mkdir: async (path: Dentry): Promise<void> => {

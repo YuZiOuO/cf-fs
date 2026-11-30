@@ -280,8 +280,8 @@ export class R2SuperBlock implements ISuperBlock {
         ...base,
         kind: "file",
         addressSpaceOperations: {
-          read: async () => {
-            const obj = await this.bucket.get(key);
+          read: async (range) => {
+            const obj = await this.bucket.get(key, { range });
             if (!obj) return new Response().body!;
             return obj.body;
           },
