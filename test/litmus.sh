@@ -45,32 +45,11 @@ wait_for_server() {
   return 1
 }
 
-run_litmus() {
-  local output_file="$runtime_dir/litmus.log"
-  local status
-  local failure_count
-
-  set +e
-  litmus -k "$base_url/" "$litmus_username" "$litmus_password" 2>&1 |
-    tee "$output_file"
-  status="${PIPESTATUS[0]}"
-  set -e
-
-  failure_count="$(grep -Ec 'FAIL \(|OOPS unexpected test result' "$output_file" || true)"
-  if [[ "$failure_count" -eq 0 ]]; then
-    return "$status"
-  fi
-
-  # Workers cannot send the HTTP 100 Continue interim response.
-  if [[ "$failure_count" -eq 1 ]] &&
-    grep -Eq 'expect100.*FAIL \(' "$output_file"; then
-    return 0
-  fi
-
-  return 1
-}
-
 trap cleanup EXIT
 start_server
 wait_for_server
-run_litmus
+litmus -k "$base_url/" "$litmus_username" "$litmus_password" 2>&1 |
+  tee "$runtime_dir/litmus.log"
+if grep -Eq 'FAIL \(|OOPS unexpected test result' "$runtime_dir/litmus.log"; then
+  exit 1
+fi

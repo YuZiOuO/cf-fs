@@ -3,9 +3,6 @@
   "name": "cf-fs",
   "main": "src/index.ts",
   "compatibility_date": "2026-07-27",
-  "cache": {
-    "enabled": true,
-  },
   "exports": {
     "FileSystemState": {
       "type": "durable-object",
@@ -14,18 +11,6 @@
     "LockServiceState": {
       "type": "durable-object",
       "storage": "sqlite",
-    },
-    "default": {
-      "type": "worker",
-      "cache": {
-        "enabled": false,
-      },
-    },
-    "App": {
-      "type": "worker",
-      "cache": {
-        "enabled": true,
-      },
     },
   },
   "r2_buckets": [
