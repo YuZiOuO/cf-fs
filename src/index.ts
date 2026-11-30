@@ -1,10 +1,10 @@
 import { basicAuth } from "hono/basic-auth";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import webdav from "./webdav";
 import browser from "./browser";
 
 const app = new Hono<{ Bindings: CloudflareBindings }>();
-app.use("*", (c, next) =>
+app.use("*", (c: Context<{ Bindings: CloudflareBindings }, string>, next) =>
   basicAuth({ username: c.env.USERNAME, password: c.env.PASSWORD })(c, next),
 );
 app.route("/", browser).route("/", webdav);

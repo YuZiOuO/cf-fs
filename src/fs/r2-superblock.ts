@@ -254,8 +254,8 @@ export class R2SuperBlock implements ISuperBlock {
   }
 
   private materialize(record: InodeRow): Inode {
-    const xattrs = new Map<string, string>(
-      Object.entries(JSON.parse(record.xattrs)),
+    const xattrs = new Map(
+      Object.entries(JSON.parse(record.xattrs) as Record<string, string>),
     );
     const base = {
       index: record.idx,
@@ -294,8 +294,10 @@ export class R2SuperBlock implements ISuperBlock {
       };
     }
 
-    const namespace = new Map<string, number>(
-      Object.entries(JSON.parse(record.namespace ?? "{}")),
+    const namespace = new Map(
+      Object.entries(
+        JSON.parse(record.namespace ?? "{}") as Record<string, number>,
+      ),
     );
     return {
       ...base,

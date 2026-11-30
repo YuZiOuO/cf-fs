@@ -200,7 +200,11 @@ class VfsResource implements Resource {
   async create() {
     try {
       if (this.collection) await this.fs.mkdir(this.path);
-      else await this.fs.write(this.path, new Response(new Uint8Array()).body!);
+      else
+        await this.fs.write(
+          this.path,
+          new Response(new Uint8Array()).body as ReadableStream<Uint8Array>,
+        );
     } catch (err) {
       if (err instanceof NotFoundError || err instanceof NotDirectoryError)
         throw new ResourceTreeNotCompleteError(err.message);
@@ -462,7 +466,7 @@ class VfsResource implements Resource {
       owner: undefined,
       ...data,
       async save() {
-        const { token, date, timeout, scope, depth, provisional, owner } = this;
+        const { token, date, timeout, scope, depth, provisional } = this;
         const key = lockPrefix + token;
         const value = JSON.stringify({
           token,
@@ -471,7 +475,7 @@ class VfsResource implements Resource {
           scope,
           depth,
           provisional,
-          owner,
+          owner: this.owner as unknown,
           username,
           path,
         } satisfies StoredLock);
