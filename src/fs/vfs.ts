@@ -222,7 +222,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       });
     },
 
-    move: async (from: Dentry, to: Dentry): Promise<void> => {
+    rename: async (from: Dentry, to: Dentry): Promise<void> => {
       const sb = this.superBlock();
       await CASSpin(async () => {
         const src = await this.resolveParent(from);

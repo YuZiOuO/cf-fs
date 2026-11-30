@@ -260,7 +260,7 @@ class VfsResource implements Resource {
     const path = this.destination(destination, baseUrl);
     const sourceLocks = await this.getLocks();
     try {
-      await this.fs.move(this.path, path);
+      await this.fs.rename(this.path, path);
     } catch (err) {
       if (err instanceof NotFoundError)
         throw new ResourceTreeNotCompleteError(err.message);

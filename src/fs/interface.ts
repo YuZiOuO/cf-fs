@@ -70,7 +70,7 @@ export interface VirtualFileSystem {
     ): Promise<ReadableStream<Uint8Array>>;
     mkdir(path: Dentry): Promise<void>;
     remove(path: Dentry): Promise<void>;
-    move(from: Dentry, to: Dentry): Promise<void>;
+    rename(from: Dentry, to: Dentry): Promise<void>;
     list(path: Dentry): Promise<Dentry[]>;
     stat(path: Dentry): Promise<Stat>;
     chmod(path: Dentry, mode: Permission): Promise<void>;
