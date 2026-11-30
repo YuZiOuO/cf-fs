@@ -123,14 +123,14 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       data: ReadableStream<Uint8Array>,
     ): Promise<void> => {
       const sb = this.superBlock();
-      const { inode, owner } = await CASSpin(async () => {
+      const { inode, version, owner } = await CASSpin(async () => {
         const entry = await this.resolveParent(path);
         const existing = entry.parent.namespaceOperations.lookup(entry.name);
         const index =
           existing ?? (await sb.createInode("file", "rw-r--r--")).inode.index;
         const owner = await this.lock(index);
         try {
-          const { inode } = await sb.getInode(index);
+          const { inode, version } = await sb.getInode(index);
           if (inode.kind !== "file") throw new IsDirectoryError(path);
 
           if (existing === null) {
@@ -144,7 +144,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
               exchange: [entry.parent],
             });
           }
-          return { inode, owner };
+          return { inode, version, owner };
         } catch (err) {
           await this.unlock(index, owner);
           throw err;
@@ -156,14 +156,21 @@ export class VirtualFileSystem implements IVirtualFileSystem {
           size: await inode.addressSpaceOperations.put(data),
           modifiedTime: Date.now(),
         };
-        await CASSpin(async () => {
-          const fresh = await sb.getInode(inode.index);
-          Object.assign(fresh.inode, attrs);
+        try {
           await sb.compareExchangeInode({
-            compare: [[inode.index, fresh.version]],
-            exchange: [fresh.inode],
+            compare: [[inode.index, version]],
+            exchange: [Object.assign(inode, attrs)],
           });
-        });
+        } catch (err) {
+          if (!(err instanceof ConflictError)) throw err;
+          await CASSpin(async () => {
+            const fresh = await sb.getInode(inode.index);
+            await sb.compareExchangeInode({
+              compare: [[inode.index, fresh.version]],
+              exchange: [Object.assign(fresh.inode, attrs)],
+            });
+          });
+        }
       } finally {
         await this.unlock(inode.index, owner);
       }
