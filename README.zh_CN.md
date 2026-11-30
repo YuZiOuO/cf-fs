@@ -30,43 +30,18 @@ WebDAV 与浏览器界面是同一套文件系统实现之上的访问层。
 
 ## 部署
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YuZiOuO/cf-fs)
-
-通过 Wrangler 交互式部署：
-
-```bash
-bunx cf-fs deploy
-```
-
-如需移除部署，运行交互式销毁命令。删除 Worker 需要显式确认，是否同时删除
-R2 bucket 由用户选择。
+为已启用 Workers 子域名的账号设置 `CLOUDFLARE_ACCOUNT_ID` 和
+`CLOUDFLARE_API_TOKEN`。令牌需要 Workers Scripts 和 R2 Storage 的写权限。
 
 ```bash
-bunx cf-fs destroy
+bunx cf-fs deploy <tag> <用户名> <密码>
+bunx cf-fs list
+bunx cf-fs destroy <tag>
 ```
 
-<details>
-<summary>手动部署</summary>
+每个实例使用唯一的 tag。`destroy` 会永久删除 Worker、专用 R2 桶及其中的数据。
 
-```bash
-bun install
-
-# 交互式地登录 Cloudflare，如果你已登录，忽略这步
-bunx wrangler login
-
-# 创建 R2 bucket
-bunx wrangler r2 bucket create webdav # 注意:如果需要使用其他名称，请同时修改 wrangler.jsonc 中的绑定。
-
-# 部署
-bun run deploy # 命令会输出 Worker 的 HTTPS 地址。
-
-# 交互式地设定 WebDAV 用户名与密码
-# 执行后马上生效
-bunx wrangler secret put USERNAME
-bunx wrangler secret put PASSWORD
-```
-
-</details>
+在本地仓库运行 `bun run build` 可生成 `dist/index.js`。
 
 本地开发时，变量从 `.dev.vars` 中读取：
 

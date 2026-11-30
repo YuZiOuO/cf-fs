@@ -35,43 +35,19 @@ conformance with the listed RFCs.
 
 ## Deployment
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YuZiOuO/cf-fs)
-
-Deploy interactively with Wrangler:
-
-```bash
-bunx cf-fs deploy
-```
-
-To remove a deployment, run the interactive destroy command. Worker deletion
-requires explicit confirmation, and deleting the R2 bucket is optional.
+Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` for an account with a
+Workers subdomain. The token needs write access to Workers Scripts and R2 Storage.
 
 ```bash
-bunx cf-fs destroy
+bunx cf-fs deploy <tag> <username> <password>
+bunx cf-fs list
+bunx cf-fs destroy <tag>
 ```
 
-<details>
-<summary>Manual deployment</summary>
+Choose a unique tag for each instance. `destroy` permanently deletes the Worker
+and its dedicated R2 bucket, including its contents.
 
-```bash
-bun install
-
-# Log in to Cloudflare if needed
-bunx wrangler login
-
-# Create the R2 bucket. If you use a different name, update the binding in
-# wrangler.jsonc as well.
-bunx wrangler r2 bucket create webdav
-
-# Deploy the Worker. The command prints its HTTPS URL.
-bun run deploy
-
-# Set the WebDAV username and password interactively
-bunx wrangler secret put USERNAME
-bunx wrangler secret put PASSWORD
-```
-
-</details>
+Run `bun run build` to build `dist/index.js` from a local checkout.
 
 For local development, set these variables in `.dev.vars`:
 
