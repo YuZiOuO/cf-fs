@@ -10,7 +10,7 @@ litmus_username="test"
 litmus_password="test"
 
 base_url="http://127.0.0.1:8787"
-runtime_dir="$(mktemp -d "${TMPDIR:-/tmp}/cf-r2-webdav-litmus.XXXXXX")"
+runtime_dir="$(mktemp -d "${TMPDIR:-/tmp}/litmus.XXXXXX")"
 
 server_pid=""
 
