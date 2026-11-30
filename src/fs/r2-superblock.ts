@@ -85,11 +85,17 @@ export class R2SuperBlockState extends DurableObject {
     return this.get(result.idx as number)!;
   }
 
-  get(idx: number): InodeRow | null {
+  private get(idx: number): InodeRow | null {
     const result = this.ctx.storage.sql
       .exec(`SELECT * FROM inodes WHERE idx = ?`, idx)
       .toArray();
     return (result[0] as InodeRow | undefined) ?? null;
+  }
+
+  getAll() {
+    return this.ctx.storage.sql
+      .exec(`SELECT * FROM inodes`)
+      .toArray() as InodeRow[];
   }
 
   compareExchange(
@@ -174,6 +180,8 @@ export class R2SuperBlockState extends DurableObject {
 }
 
 export class R2SuperBlock implements ISuperBlock {
+  private snapshot?: Promise<Map<number, InodeRow>>;
+
   constructor(
     private state: DurableObjectStub<R2SuperBlockState>,
     private bucket: R2Bucket,
@@ -185,6 +193,9 @@ export class R2SuperBlock implements ISuperBlock {
   ): Promise<{ inode: Extract<Inode, { kind: K }>; readonly version: number }> {
     try {
       const record = await this.state.allocate(kind, permission);
+      this.snapshot = this.snapshot?.then((rows) =>
+        rows.set(record.idx, record),
+      );
       return {
         inode: this.materialize(record) as Extract<Inode, { kind: K }>,
         version: record.version,
@@ -198,7 +209,10 @@ export class R2SuperBlock implements ISuperBlock {
     i: number,
   ): Promise<{ inode: Inode; readonly version: number }> {
     try {
-      const record = await this.state.get(i);
+      const snapshot = await (this.snapshot ??= this.state
+        .getAll()
+        .then((rows) => new Map(rows.map((row) => [row.idx, row]))));
+      const record = snapshot.get(i);
       if (!record) throw new NotFoundError(`inode ${i}`);
       return { inode: this.materialize(record), version: record.version };
     } catch (err) {
@@ -234,6 +248,8 @@ export class R2SuperBlock implements ISuperBlock {
       );
     } catch (err) {
       rethrow(err);
+    } finally {
+      this.snapshot = undefined;
     }
   }
 
