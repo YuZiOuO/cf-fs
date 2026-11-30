@@ -38,7 +38,10 @@ function parsePath(path: Dentry): string[] {
 export class VirtualFileSystem implements IVirtualFileSystem {
   private mounts = new Map<string, SuperBlock>();
   private locks: DurableObjectStub<LockServiceState>;
-  private heldLocks = new Map<string, ReturnType<typeof setInterval>>();
+  private heldLocks = new Map<
+    string,
+    { index: InodeIndex; renewal: ReturnType<typeof setInterval> }
+  >();
 
   constructor(lockService: DurableObjectNamespace<LockServiceState>) {
     this.locks = lockService.get(lockService.idFromName("global"));
@@ -90,28 +93,30 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   }
 
   private async lock(index: InodeIndex): Promise<string> {
-    const owner = crypto.randomUUID();
+    const lockToken = crypto.randomUUID();
     try {
-      while (!(await this.locks.tryLock(index, owner))) {
+      while (!(await this.locks.tryLock(index, lockToken))) {
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
     } catch (err) {
       rethrow(err);
     }
     const renewal = setInterval(() => {
-      void this.locks.renew(index, owner).catch((err) => {
+      void this.locks.renew(index, lockToken).catch((err) => {
         console.warn("Failed to renew write lock", index, err);
       });
     }, LOCK_TTL_MS / 2);
-    this.heldLocks.set(owner, renewal);
-    return owner;
+    this.heldLocks.set(lockToken, { index, renewal });
+    return lockToken;
   }
 
-  private async unlock(index: InodeIndex, owner: string): Promise<void> {
-    clearInterval(this.heldLocks.get(owner));
-    this.heldLocks.delete(owner);
+  private async unlock(lockToken: string): Promise<void> {
+    const lock = this.heldLocks.get(lockToken);
+    if (!lock) throw new InternalError(`lock ${lockToken} is not held`);
+    clearInterval(lock.renewal);
+    this.heldLocks.delete(lockToken);
     try {
-      await this.locks.unlock(index, owner);
+      await this.locks.unlock(lock.index, lockToken);
     } catch (err) {
       rethrow(err);
     }
@@ -123,12 +128,12 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       data: ReadableStream<Uint8Array>,
     ): Promise<void> => {
       const sb = this.superBlock();
-      const { inode, version, owner } = await CASSpin(async () => {
+      const { inode, version, lockToken } = await CASSpin(async () => {
         const entry = await this.resolveParent(path);
         const existing = entry.parent.namespaceOperations.lookup(entry.name);
         const index =
           existing ?? (await sb.createInode("file", "rw-r--r--")).inode.index;
-        const owner = await this.lock(index);
+        const lockToken = await this.lock(index);
         try {
           const { inode, version } = await sb.getInode(index);
           if (inode.kind !== "file") throw new IsDirectoryError(path);
@@ -144,9 +149,9 @@ export class VirtualFileSystem implements IVirtualFileSystem {
               exchange: [entry.parent],
             });
           }
-          return { inode, version, owner };
+          return { inode, version, lockToken };
         } catch (err) {
-          await this.unlock(index, owner);
+          await this.unlock(lockToken);
           throw err;
         }
       });
@@ -172,7 +177,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
           });
         }
       } finally {
-        await this.unlock(inode.index, owner);
+        await this.unlock(lockToken);
       }
     },
 
@@ -322,35 +327,42 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const { inode } = (await this.resolve(path)).at(-1)!;
       return Object.fromEntries(inode.inodeOperations.listXAttr());
     },
+
+    flock: async (path: Dentry) => {
+      const { index } = (await this.resolve(path)).at(-1)!.inode;
+      return this.lock(index);
+    },
+
+    funlock: (lockToken: string) => this.unlock(lockToken),
   };
 }
 
 const LOCK_TTL_MS = 120_000;
 
 export class LockServiceState extends DurableObject {
-  private locks = new Map<number, { owner: string; expires: number }>();
+  private locks = new Map<number, { lockToken: string; expires: number }>();
 
-  tryLock(index: number, owner: string): boolean {
+  tryLock(index: number, lockToken: string): boolean {
     const existing = this.locks.get(index);
     const now = Date.now();
-    if (existing && existing.expires > now && existing.owner !== owner)
+    if (existing && existing.expires > now && existing.lockToken !== lockToken)
       return false;
-    this.locks.set(index, { owner, expires: now + LOCK_TTL_MS });
+    this.locks.set(index, { lockToken, expires: now + LOCK_TTL_MS });
     return true;
   }
 
-  renew(index: number, owner: string): void {
+  renew(index: number, lockToken: string): void {
     const existing = this.locks.get(index);
-    if (!existing || existing.owner !== owner) {
-      throw new InternalError(`inode ${index} is not locked by ${owner}`);
+    if (!existing || existing.lockToken !== lockToken) {
+      throw new InternalError(`inode ${index} is not locked by ${lockToken}`);
     }
     existing.expires = Date.now() + LOCK_TTL_MS;
   }
 
-  unlock(index: number, owner: string): void {
+  unlock(index: number, lockToken: string): void {
     const existing = this.locks.get(index);
-    if (!existing || existing.owner !== owner) {
-      throw new InternalError(`inode ${index} is not locked by ${owner}`);
+    if (!existing || existing.lockToken !== lockToken) {
+      throw new InternalError(`inode ${index} is not locked by ${lockToken}`);
     }
     this.locks.delete(index);
   }

@@ -71,5 +71,7 @@ export interface VirtualFileSystem {
     getXAttr(path: Dentry, key: string): Promise<string | null>;
     setXAttr(path: Dentry, key: string, value: string): Promise<void>;
     listXAttrs(path: Dentry): Promise<Record<string, string>>;
+    flock(path: Dentry): Promise<string>;
+    funlock(lockToken: string): Promise<void>;
   };
 }
