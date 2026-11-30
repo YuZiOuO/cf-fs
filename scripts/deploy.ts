@@ -19,17 +19,21 @@ const tagPrefix = "cf-fs-instance:";
 const workerName = (tag: string) =>
   `cf-fs-${createHash("sha256").update(tag).digest("hex").slice(0, 32)}`;
 
-const program = new Command("cf-fs").hook("preAction", () => {
+const program = new Command("cf-fs").hook("preAction", (command) => {
   if (!account.account_id || !process.env.CLOUDFLARE_API_TOKEN)
-    throw new Error(
-      'Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN. With Wrangler, run `bunx wrangler login`, find the account ID with `bunx wrangler whoami`, then run `export CLOUDFLARE_API_TOKEN="$(bunx wrangler auth token)"`.',
-    );
+    command.error(`Set your Cloudflare credentials:
+  export CLOUDFLARE_ACCOUNT_ID="your-account-id"
+  export CLOUDFLARE_API_TOKEN="your-api-token"
+
+With Wrangler, first run \`bunx wrangler login\`. Find your account ID with
+\`bunx wrangler whoami\` and copy only the token from \`bunx wrangler auth token\`.`);
 });
 
 program
   .command("list")
-  .description("List managed instance tags")
+  .description("List managed instance tags and Worker URLs")
   .action(async () => {
+    let subdomain: string | undefined;
     for await (const { id, tags } of scripts.list({
       ...account,
       tags: `${marker}:yes`,
@@ -37,8 +41,13 @@ program
       const tag = tags
         ?.find((tag) => tag.startsWith(tagPrefix))
         ?.slice(tagPrefix.length);
-      if (tag && id === workerName(tag)) console.log(tag);
+      if (tag && id === workerName(tag)) {
+        subdomain ??= (await cloudflare.workers.subdomains.get(account))
+          .subdomain;
+        console.log(`${tag}\thttps://${id}.${subdomain}.workers.dev`);
+      }
     }
+    if (subdomain === undefined) console.log("No managed instances found.");
   });
 
 program
@@ -114,7 +123,7 @@ program
         ({ id, tags }) => id === worker && tags?.includes(`${tagPrefix}${tag}`),
       )
     )
-      throw new Error(`Unknown instance: ${tag}`);
+      program.error(`No managed instance found for tag "${tag}".`);
 
     const { bindings } = await scripts.scriptAndVersionSettings.get(
       worker,

@@ -2,6 +2,8 @@
 
 [简体中文](README.zh_CN.md)
 
+Deploy your own lightweight, extensible WebDAV cloud drive with one command.
+
 `cf-fs` provides a POSIX-style filesystem on Cloudflare Workers, accessible
 through WebDAV and a built-in browser interface.
 
@@ -35,10 +37,13 @@ including its contents.
 
 - The access layer translates WebDAV and browser requests into filesystem operations.
 - The filesystem layer gives both interfaces the same semantics for paths, directories, and files.
-- The storage layer uses Durable Objects for metadata and coordination, and R2 for file contents.
+- The default storage backend uses R2 for file contents and Durable Objects for metadata and coordination.
 
 The POSIX-style interface lets you plug in new access protocols and storage
 backends.
+
+Planned work includes expanding the management CLI and control plane and
+supporting multiple storage mounts within one filesystem.
 
 ## Local development
 
