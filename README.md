@@ -26,6 +26,8 @@ Pick a unique tag for each instance. `list` prints tags and Worker URLs.
 
 ## Storage and extensions
 
+The WebDAV server is powered by [Nephele](https://github.com/sciactive/nephele).
+
 The default backend stores file contents in R2 and uses Durable Objects for
 metadata and coordination.
 

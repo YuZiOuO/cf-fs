@@ -28,7 +28,7 @@ bunx cf-fs destroy <tag>
 
 ## 抽象
 
-- 访问层将 WebDAV 与浏览器请求转换为文件系统操作。
+- WebDAV 协议由 [Nephele](https://github.com/sciactive/nephele) 实现。访问层将 WebDAV 与浏览器请求转换为文件系统操作。
 - 文件系统层为两种访问方式提供统一的路径、目录和文件操作语义。
 - 默认存储后端通过 R2 保存文件内容，通过 Durable Objects 管理元数据与协调。
 
