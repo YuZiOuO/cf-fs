@@ -15,6 +15,8 @@ export class NotDirectoryError extends FsError {}
 export class IsDirectoryError extends FsError {}
 /** 业务错误：目录非空 */
 export class DirectoryNotEmptyError extends FsError {}
+/** 内部错误：锁竞争，由调用者自行处理 */
+export class ConflictError extends FsError {}
 /** 内部错误：非预期的系统级失败 */
 export class InternalError extends FsError {}
 
@@ -25,6 +27,7 @@ const classes = [
   IsDirectoryError,
   DirectoryNotEmptyError,
   InternalError,
+  ConflictError,
 ];
 
 /**

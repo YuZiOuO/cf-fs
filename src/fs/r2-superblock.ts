@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Inode, SuperBlock as ISuperBlock } from "./interface";
 import {
+  ConflictError,
   AlreadyExistsError,
   InternalError,
   NotFoundError,
@@ -20,6 +21,7 @@ type InodeRow = {
   modifiedTime: number;
   xattrs: string;
   namespace: string | null;
+  version: number;
 };
 
 export class R2SuperBlockState extends DurableObject {
@@ -35,7 +37,8 @@ export class R2SuperBlockState extends DurableObject {
                     accessTime INTEGER NOT NULL,
                     modifiedTime INTEGER NOT NULL,
                     xattrs TEXT NOT NULL,
-                    namespace TEXT
+                    namespace TEXT,
+                    version INTEGER NOT NULL
                 )
             `);
       const root = this.ctx.storage.sql
@@ -44,7 +47,7 @@ export class R2SuperBlockState extends DurableObject {
       if (root.length === 0) {
         const now = Date.now();
         this.ctx.storage.sql.exec(
-          `INSERT INTO inodes (idx, kind, size, permission, accessTime, modifiedTime, xattrs, namespace) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO inodes (idx, kind, size, permission, accessTime, modifiedTime, xattrs, namespace, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ROOT_INDEX,
           "dir",
           0,
@@ -53,6 +56,7 @@ export class R2SuperBlockState extends DurableObject {
           now,
           "{}",
           "{}",
+          1,
         );
       }
       const alarm = await this.ctx.storage.getAlarm();
@@ -65,7 +69,7 @@ export class R2SuperBlockState extends DurableObject {
   allocate(kind: "file" | "dir", permission: Permission): InodeRow {
     const now = Date.now();
     this.ctx.storage.sql.exec(
-      `INSERT INTO inodes (kind, size, permission, accessTime, modifiedTime, xattrs, namespace) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO inodes (kind, size, permission, accessTime, modifiedTime, xattrs, namespace, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       kind,
       0,
       permission,
@@ -73,6 +77,7 @@ export class R2SuperBlockState extends DurableObject {
       now,
       "{}",
       kind === "dir" ? "{}" : null,
+      1,
     );
     const result = this.ctx.storage.sql
       .exec(`SELECT last_insert_rowid() as idx`)
@@ -87,18 +92,37 @@ export class R2SuperBlockState extends DurableObject {
     return (result[0] as InodeRow | undefined) ?? null;
   }
 
-  write(inode: InodeRow): void {
-    this.ctx.storage.sql.exec(
-      `UPDATE inodes SET kind = ?, size = ?, permission = ?, accessTime = ?, modifiedTime = ?, xattrs = ?, namespace = ? WHERE idx = ?`,
-      inode.kind,
-      inode.size,
-      inode.permission,
-      inode.accessTime,
-      inode.modifiedTime,
-      inode.xattrs,
-      inode.namespace,
-      inode.idx,
-    );
+  compareExchange(
+    compare: readonly (readonly [index: number, version: number])[],
+    exchange: readonly Omit<InodeRow, "version">[],
+  ): void {
+    this.ctx.storage.transactionSync(() => {
+      const { sql } = this.ctx.storage;
+      for (const [index, version] of compare) {
+        const [row] = sql
+          .exec<{ version: number }>(
+            `SELECT version FROM inodes WHERE idx = ?`,
+            index,
+          )
+          .toArray();
+        if (row?.version !== version) {
+          throw new ConflictError(`inode ${index} version conflict`);
+        }
+      }
+      for (const inode of exchange) {
+        sql.exec(
+          `UPDATE inodes SET kind = ?, size = ?, permission = ?, accessTime = ?, modifiedTime = ?, xattrs = ?, namespace = ?, version = version + 1 WHERE idx = ?`,
+          inode.kind,
+          inode.size,
+          inode.permission,
+          inode.accessTime,
+          inode.modifiedTime,
+          inode.xattrs,
+          inode.namespace,
+          inode.idx,
+        );
+      }
+    });
   }
 
   async alarm(): Promise<void> {
@@ -158,42 +182,56 @@ export class R2SuperBlock implements ISuperBlock {
   async createInode<K extends Inode["kind"]>(
     kind: K,
     permission: Permission,
-  ): Promise<Extract<Inode, { kind: K }>> {
+  ): Promise<{ inode: Extract<Inode, { kind: K }>; readonly version: number }> {
     try {
       const record = await this.state.allocate(kind, permission);
-      return this.materialize(record) as Extract<Inode, { kind: K }>;
+      return {
+        inode: this.materialize(record) as Extract<Inode, { kind: K }>,
+        version: record.version,
+      };
     } catch (err) {
       rethrow(err);
     }
   }
 
-  async getInode(i: number): Promise<Inode> {
+  async getInode(
+    i: number,
+  ): Promise<{ inode: Inode; readonly version: number }> {
     try {
       const record = await this.state.get(i);
       if (!record) throw new NotFoundError(`inode ${i}`);
-      return this.materialize(record);
+      return { inode: this.materialize(record), version: record.version };
     } catch (err) {
       rethrow(err);
     }
   }
 
-  async writeInode(i: Inode): Promise<void> {
+  async compareExchangeInode({
+    compare = [],
+    exchange,
+  }: {
+    compare?: readonly (readonly [index: number, version: number])[];
+    exchange: readonly Inode[];
+  }): Promise<void> {
     try {
-      await this.state.write({
-        idx: i.index,
-        kind: i.kind,
-        size: i.size,
-        permission: i.permission,
-        accessTime: i.accessTime,
-        modifiedTime: i.modifiedTime,
-        xattrs: JSON.stringify(
-          Object.fromEntries(i.inodeOperations.listXAttr()),
-        ),
-        namespace:
-          i.kind === "dir"
-            ? JSON.stringify(Object.fromEntries(i.namespace))
-            : null,
-      });
+      await this.state.compareExchange(
+        compare,
+        exchange.map((inode) => ({
+          idx: inode.index,
+          kind: inode.kind,
+          size: inode.size,
+          permission: inode.permission,
+          accessTime: inode.accessTime,
+          modifiedTime: inode.modifiedTime,
+          xattrs: JSON.stringify(
+            Object.fromEntries(inode.inodeOperations.listXAttr()),
+          ),
+          namespace:
+            inode.kind === "dir"
+              ? JSON.stringify(Object.fromEntries(inode.namespace))
+              : null,
+        })),
+      );
     } catch (err) {
       rethrow(err);
     }

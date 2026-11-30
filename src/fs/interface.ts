@@ -47,13 +47,12 @@ export interface SuperBlock {
   createInode<K extends Inode["kind"]>(
     kind: K,
     permission: Permission,
-  ): Promise<Extract<Inode, { kind: K }>>;
-  /**
-   * Does **NOT** guarantee returning same object when calling with same InodeIndex.
-   * This is by design because maintaining a consistent global inode map may be costly.
-   */
-  getInode(i: InodeIndex): Promise<Inode>;
-  writeInode(i: Inode): Promise<void>;
+  ): Promise<{ inode: Extract<Inode, { kind: K }>; readonly version: number }>;
+  getInode(i: InodeIndex): Promise<{ inode: Inode; readonly version: number }>;
+  compareExchangeInode(change: {
+    compare?: readonly (readonly [index: InodeIndex, version: number])[];
+    exchange: readonly Inode[];
+  }): Promise<void>;
 }
 
 export interface VirtualFileSystem {

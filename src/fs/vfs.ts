@@ -1,8 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { Permission } from "unix-permissions";
 import type {
-  DirInode,
-  Inode,
   InodeIndex,
   Stat,
   SuperBlock,
@@ -10,6 +8,7 @@ import type {
 } from "./interface";
 import {
   AlreadyExistsError,
+  ConflictError,
   DirectoryNotEmptyError,
   InternalError,
   IsDirectoryError,
@@ -22,6 +21,16 @@ type Dentry = string;
 
 const ROOT_INDEX = 0;
 
+const CASSpin = async <Result>(fn: () => Promise<Result>): Promise<Result> => {
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!(err instanceof ConflictError)) throw err;
+    }
+  }
+};
+
 function parsePath(path: Dentry): string[] {
   return path.split("/").filter(Boolean);
 }
@@ -29,6 +38,7 @@ function parsePath(path: Dentry): string[] {
 export class VirtualFileSystem implements IVirtualFileSystem {
   private mounts = new Map<string, SuperBlock>();
   private locks: DurableObjectStub<LockServiceState>;
+  private heldLocks = new Map<string, ReturnType<typeof setInterval>>();
 
   constructor(lockService: DurableObjectNamespace<LockServiceState>) {
     this.locks = lockService.get(lockService.idFromName("global"));
@@ -50,30 +60,37 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     return sb;
   }
 
-  private async resolve(path: Dentry): Promise<Inode> {
+  private async resolve(path: Dentry) {
     const sb = this.superBlock();
-    let current = await sb.getInode(ROOT_INDEX);
+    const snapshots = [await sb.getInode(ROOT_INDEX)];
     for (const name of parsePath(path)) {
-      if (current.kind !== "dir") throw new NotDirectoryError(name);
-      const index = current.namespaceOperations.lookup(name);
+      const { inode } = snapshots.at(-1)!;
+      if (inode.kind !== "dir") throw new NotDirectoryError(name);
+      const index = inode.namespaceOperations.lookup(name);
       if (index === null) throw new NotFoundError(path);
-      current = await sb.getInode(index);
+      snapshots.push(await sb.getInode(index));
     }
-    return current;
+    return snapshots;
   }
 
-  private async resolveParent(
-    path: Dentry,
-  ): Promise<{ parent: DirInode; name: string }> {
+  private async resolveParent(path: Dentry) {
     const parts = parsePath(path);
     const name = parts.pop();
     if (name === undefined) throw new NotFoundError(path);
-    const parent = await this.resolve("/" + parts.join("/"));
+    const snapshots = await this.resolve(`/${parts.join("/")}`);
+    const { inode: parent } = snapshots.at(-1)!;
     if (parent.kind !== "dir") throw new NotDirectoryError(path);
-    return { parent, name };
+    return {
+      parent,
+      name,
+      pathVersions: snapshots.map(
+        ({ inode, version }) => [inode.index, version] as const,
+      ),
+    };
   }
 
-  private async lock(index: InodeIndex, owner: string): Promise<void> {
+  private async lock(index: InodeIndex): Promise<string> {
+    const owner = crypto.randomUUID();
     try {
       while (!(await this.locks.tryLock(index, owner))) {
         await new Promise((resolve) => setTimeout(resolve, 100));
@@ -81,9 +98,18 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     } catch (err) {
       rethrow(err);
     }
+    const renewal = setInterval(() => {
+      void this.locks.renew(index, owner).catch((err) => {
+        console.warn("Failed to renew write lock", index, err);
+      });
+    }, LOCK_TTL_MS / 2);
+    this.heldLocks.set(owner, renewal);
+    return owner;
   }
 
   private async unlock(index: InodeIndex, owner: string): Promise<void> {
+    clearInterval(this.heldLocks.get(owner));
+    this.heldLocks.delete(owner);
     try {
       await this.locks.unlock(index, owner);
     } catch (err) {
@@ -97,140 +123,152 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       data: ReadableStream<Uint8Array>,
     ): Promise<void> => {
       const sb = this.superBlock();
-      const { parent, name } = await this.resolveParent(path);
-      const owner = crypto.randomUUID();
-      await this.lock(parent.index, owner);
-      try {
-        const existing = parent.namespaceOperations.lookup(name);
-        if (existing !== null) {
-          await this.lock(existing, owner);
-          try {
-            const inode = await sb.getInode(existing);
-            if (inode.kind !== "file") throw new IsDirectoryError(path);
-            inode.size = await inode.addressSpaceOperations.put(data);
-            inode.modifiedTime = Date.now();
-            await sb.writeInode(inode);
-          } finally {
-            await this.unlock(existing, owner);
+      const { inode, owner } = await CASSpin(async () => {
+        const entry = await this.resolveParent(path);
+        const existing = entry.parent.namespaceOperations.lookup(entry.name);
+        const index =
+          existing ?? (await sb.createInode("file", "rw-r--r--")).inode.index;
+        const owner = await this.lock(index);
+        try {
+          const { inode } = await sb.getInode(index);
+          if (inode.kind !== "file") throw new IsDirectoryError(path);
+
+          if (existing === null) {
+            const compare = entry.pathVersions.slice(
+              entry.parent.namespace.size === 0 ? -2 : -1,
+            );
+            entry.parent.namespaceOperations.create(entry.name, index);
+            entry.parent.modifiedTime = Date.now();
+            await sb.compareExchangeInode({
+              compare,
+              exchange: [entry.parent],
+            });
           }
-          return;
+          return { inode, owner };
+        } catch (err) {
+          await this.unlock(index, owner);
+          throw err;
         }
-        const created = await sb.createInode("file", "rw-r--r--");
-        created.size = await created.addressSpaceOperations.put(data);
-        await sb.writeInode(created);
-        parent.namespaceOperations.create(name, created.index);
-        parent.modifiedTime = Date.now();
-        await sb.writeInode(parent);
+      });
+
+      try {
+        const attrs = {
+          size: await inode.addressSpaceOperations.put(data),
+          modifiedTime: Date.now(),
+        };
+        await CASSpin(async () => {
+          const fresh = await sb.getInode(inode.index);
+          Object.assign(fresh.inode, attrs);
+          await sb.compareExchangeInode({
+            compare: [[inode.index, fresh.version]],
+            exchange: [fresh.inode],
+          });
+        });
       } finally {
-        await this.unlock(parent.index, owner);
+        await this.unlock(inode.index, owner);
       }
     },
 
     read: async (path: Dentry): Promise<ReadableStream<Uint8Array>> => {
-      const inode = await this.resolve(path);
+      const { inode } = (await this.resolve(path)).at(-1)!;
       if (inode.kind !== "file") throw new IsDirectoryError(path);
       return inode.addressSpaceOperations.read();
     },
 
     mkdir: async (path: Dentry): Promise<void> => {
       const sb = this.superBlock();
-      const { parent, name } = await this.resolveParent(path);
-      const owner = crypto.randomUUID();
-      await this.lock(parent.index, owner);
-      try {
-        if (parent.namespaceOperations.lookup(name) !== null) {
+      await CASSpin(async () => {
+        const entry = await this.resolveParent(path);
+        if (entry.parent.namespaceOperations.lookup(entry.name) !== null) {
           throw new AlreadyExistsError(path);
         }
-        const created = await sb.createInode("dir", "rwxr-xr-x");
-        parent.namespaceOperations.create(name, created.index);
-        parent.modifiedTime = Date.now();
-        await sb.writeInode(parent);
-      } finally {
-        await this.unlock(parent.index, owner);
-      }
+        const { inode } = await sb.createInode("dir", "rwxr-xr-x");
+        const compare = entry.pathVersions.slice(
+          entry.parent.namespace.size === 0 ? -2 : -1,
+        );
+        entry.parent.namespaceOperations.create(entry.name, inode.index);
+        entry.parent.modifiedTime = Date.now();
+        await sb.compareExchangeInode({ compare, exchange: [entry.parent] });
+      });
     },
 
     remove: async (path: Dentry): Promise<void> => {
       const sb = this.superBlock();
-      const { parent, name } = await this.resolveParent(path);
-      const owner = crypto.randomUUID();
-      await this.lock(parent.index, owner);
-      try {
-        const index = parent.namespaceOperations.lookup(name);
+      await CASSpin(async () => {
+        const entry = await this.resolveParent(path);
+        const index = entry.parent.namespaceOperations.lookup(entry.name);
         if (index === null) throw new NotFoundError(path);
-        await this.lock(index, owner);
-        try {
-          const inode = await sb.getInode(index);
-          if (inode.kind === "dir" && inode.namespace.size > 0) {
-            throw new DirectoryNotEmptyError(path);
-          }
-          parent.namespaceOperations.delete(name);
-          parent.modifiedTime = Date.now();
-          await sb.writeInode(parent);
-        } finally {
-          await this.unlock(index, owner);
+        const { inode, version } = await sb.getInode(index);
+        const compare = entry.pathVersions.slice(-1);
+        if (inode.kind === "dir") {
+          if (inode.namespace.size > 0) throw new DirectoryNotEmptyError(path);
+          compare.push([index, version]);
         }
-      } finally {
-        await this.unlock(parent.index, owner);
-      }
+        entry.parent.namespaceOperations.delete(entry.name);
+        entry.parent.modifiedTime = Date.now();
+        await sb.compareExchangeInode({ compare, exchange: [entry.parent] });
+      });
     },
 
     move: async (from: Dentry, to: Dentry): Promise<void> => {
-      if (from === to) return;
       const sb = this.superBlock();
-      const src = await this.resolveParent(from);
-      const dst = await this.resolveParent(to);
-
-      const srcIndex = src.parent.namespaceOperations.lookup(src.name);
-      if (srcIndex !== null) {
-        const srcInode = await sb.getInode(srcIndex);
-        const normalizedFrom = from.replace(/\/+$/, "");
-        if (
-          srcInode.kind === "dir" &&
-          (to === normalizedFrom || to.startsWith(normalizedFrom + "/"))
-        ) {
-          throw new IsDirectoryError("cannot move directory into itself");
-        }
-      }
-
-      const sameDir = src.parent.index === dst.parent.index;
-      const owner = crypto.randomUUID();
-      const lockIndexes = [
-        ...new Set([src.parent.index, dst.parent.index]),
-      ].sort((a, b) => a - b);
-      for (const idx of lockIndexes) {
-        await this.lock(idx, owner);
-      }
-      try {
+      await CASSpin(async () => {
+        const src = await this.resolveParent(from);
         const index = src.parent.namespaceOperations.lookup(src.name);
         if (index === null) throw new NotFoundError(from);
 
-        const dstParent = sameDir ? src.parent : dst.parent;
-        const existing = dstParent.namespaceOperations.lookup(dst.name);
+        const dst = from === to ? src : await this.resolveParent(to);
+        const sameDir = src.parent.index === dst.parent.index;
+        const parent = sameDir ? src.parent : dst.parent;
+        const existing = parent.namespaceOperations.lookup(dst.name);
         if (existing === index) return;
-        if (existing !== null) throw new AlreadyExistsError(to);
 
-        dstParent.namespaceOperations.create(dst.name, index);
-        src.parent.namespaceOperations.delete(src.name);
-        src.parent.modifiedTime = Date.now();
-        dstParent.modifiedTime = Date.now();
-        await sb.writeInode(dstParent);
-        if (!sameDir) await sb.writeInode(src.parent);
-      } finally {
-        for (const idx of lockIndexes.reverse()) {
-          await this.unlock(idx, owner);
+        const kind =
+          !sameDir || existing !== null
+            ? (await sb.getInode(index)).inode.kind
+            : undefined;
+        const dstChecks = sameDir
+          ? []
+          : dst.pathVersions.slice(
+              kind === "dir" ? 0 : parent.namespace.size === 0 ? -2 : -1,
+            );
+        if (kind === "dir" && dstChecks.some(([id]) => id === index)) {
+          throw new IsDirectoryError("cannot move directory into itself");
         }
-      }
+        const compare = [...src.pathVersions.slice(-1), ...dstChecks];
+
+        if (existing !== null) {
+          const { inode, version } = await sb.getInode(existing);
+          if (inode.kind !== kind) {
+            throw inode.kind === "dir"
+              ? new IsDirectoryError(to)
+              : new NotDirectoryError(to);
+          }
+          if (inode.kind === "dir") {
+            if (inode.namespace.size > 0) throw new DirectoryNotEmptyError(to);
+            compare.push([inode.index, version]);
+          }
+          parent.namespaceOperations.delete(dst.name);
+        }
+
+        src.parent.namespaceOperations.delete(src.name);
+        parent.namespaceOperations.create(dst.name, index);
+        src.parent.modifiedTime = parent.modifiedTime = Date.now();
+        await sb.compareExchangeInode({
+          compare,
+          exchange: sameDir ? [parent] : [src.parent, parent],
+        });
+      });
     },
 
     list: async (path: Dentry): Promise<Dentry[]> => {
-      const inode = await this.resolve(path);
+      const { inode } = (await this.resolve(path)).at(-1)!;
       if (inode.kind !== "dir") throw new NotDirectoryError(path);
       return [...inode.namespace.keys()];
     },
 
     stat: async (path: Dentry): Promise<Stat> => {
-      const inode = await this.resolve(path);
+      const { inode } = (await this.resolve(path)).at(-1)!;
       return {
         kind: inode.kind,
         size: inode.size,
@@ -241,20 +279,19 @@ export class VirtualFileSystem implements IVirtualFileSystem {
 
     chmod: async (path: Dentry, mode: Permission): Promise<void> => {
       const sb = this.superBlock();
-      const inode = await this.resolve(path);
-      const owner = crypto.randomUUID();
-      await this.lock(inode.index, owner);
-      try {
+      await CASSpin(async () => {
+        const { inode, version } = (await this.resolve(path)).at(-1)!;
         inode.permission = mode;
         inode.modifiedTime = Date.now();
-        await sb.writeInode(inode);
-      } finally {
-        await this.unlock(inode.index, owner);
-      }
+        await sb.compareExchangeInode({
+          compare: [[inode.index, version]],
+          exchange: [inode],
+        });
+      });
     },
 
     getXAttr: async (path: Dentry, key: string): Promise<string | null> => {
-      const inode = await this.resolve(path);
+      const { inode } = (await this.resolve(path)).at(-1)!;
       return inode.inodeOperations.getXAttr(key);
     },
 
@@ -264,19 +301,18 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       value: string,
     ): Promise<void> => {
       const sb = this.superBlock();
-      const inode = await this.resolve(path);
-      const owner = crypto.randomUUID();
-      await this.lock(inode.index, owner);
-      try {
+      await CASSpin(async () => {
+        const { inode, version } = (await this.resolve(path)).at(-1)!;
         inode.inodeOperations.setXAttr(key, value);
-        await sb.writeInode(inode);
-      } finally {
-        await this.unlock(inode.index, owner);
-      }
+        await sb.compareExchangeInode({
+          compare: [[inode.index, version]],
+          exchange: [inode],
+        });
+      });
     },
 
     listXAttrs: async (path: Dentry): Promise<Record<string, string>> => {
-      const inode = await this.resolve(path);
+      const { inode } = (await this.resolve(path)).at(-1)!;
       return Object.fromEntries(inode.inodeOperations.listXAttr());
     },
   };
@@ -294,6 +330,14 @@ export class LockServiceState extends DurableObject {
       return false;
     this.locks.set(index, { owner, expires: now + LOCK_TTL_MS });
     return true;
+  }
+
+  renew(index: number, owner: string): void {
+    const existing = this.locks.get(index);
+    if (!existing || existing.owner !== owner) {
+      throw new InternalError(`inode ${index} is not locked by ${owner}`);
+    }
+    existing.expires = Date.now() + LOCK_TTL_MS;
   }
 
   unlock(index: number, owner: string): void {
