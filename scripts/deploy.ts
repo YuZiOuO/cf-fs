@@ -1,289 +1,159 @@
 #!/usr/bin/env bun
 
-import {
-  cancel,
-  confirm,
-  intro,
-  isCancel,
-  log,
-  password,
-  outro,
-  spinner,
-  text,
-} from "@clack/prompts";
-import { execa } from "execa";
-import { fileURLToPath } from "node:url";
-import { readFile, writeFile } from "node:fs/promises";
+import Cloudflare from "cloudflare";
+import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
+import { Command } from "commander";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 
-const configPath = "wrangler.jsonc";
-const defaults = {
-  workerName: "cf-fs",
-  bucketName: "webdav",
-  username: "admin",
-} as const;
+declare const Bun: { JSONC: { parse(text: string): unknown } };
 
-type WorkerVersion = {
-  id: string;
-};
+const account = { account_id: process.env.CLOUDFLARE_ACCOUNT_ID ?? "" };
+const cloudflare = new Cloudflare({ maxRetries: 0 });
+const { scripts } = cloudflare.workers;
+const { buckets } = cloudflare.r2;
+const marker = "cf-fs-managed";
+const tagPrefix = "cf-fs-instance:";
+const workerName = (tag: string) =>
+  `cf-fs-${createHash("sha256").update(tag).digest("hex").slice(0, 32)}`;
 
-type WorkerVersionDetails = {
-  resources?: {
-    bindings?: { type?: string; bucket_name?: string }[];
-  };
-};
+const program = new Command("cf-fs").hook("preAction", (command) => {
+  if (!account.account_id || !process.env.CLOUDFLARE_API_TOKEN)
+    command.error(`Set your Cloudflare credentials:
+  export CLOUDFLARE_ACCOUNT_ID="your-account-id"
+  export CLOUDFLARE_API_TOKEN="your-api-token"
 
-const runWrangler = (args: string[], input?: string, interactive = false) =>
-  execa("bunx", ["wrangler", ...args], {
-    input,
-    stdio: interactive ? "inherit" : ["pipe", "pipe", "pipe"],
-  });
+With Wrangler, first run \`bunx wrangler login\`. Find your account ID with
+\`bunx wrangler whoami\` and copy only the token from \`bunx wrangler auth token\`.`);
+});
 
-const authenticate = async () => {
-  const auth = spinner();
-  auth.start("正在检查 Wrangler 登录状态 / Checking Wrangler authentication");
-  try {
-    const result = await runWrangler(["whoami", "--json"]);
-    const status = JSON.parse(result.stdout ?? "") as { loggedIn?: boolean };
-    if (!status.loggedIn) throw new Error("Wrangler is not logged in");
-    auth.stop("Wrangler 登录状态有效 / Wrangler authentication confirmed");
-  } catch {
-    auth.stop("正在启动 Cloudflare 登录 / Starting Cloudflare login");
-    await runWrangler(["login", "--browser=false"], undefined, true);
-  }
-};
-
-const requiredText = async (message: string, initialValue: string) => {
-  const value = await text({ message, initialValue });
-  if (isCancel(value)) {
-    cancel("操作已取消 / Operation cancelled.");
-    process.exit(0);
-  }
-  return value.trim();
-};
-
-const replaceConfigValue = (config: string, key: string, value: string) => {
-  const pattern = new RegExp(`(\\"${key}\\"\\s*:\\s*)\\"[^\\"]*\\"`);
-  if (!pattern.test(config))
-    throw new Error(`Unable to find ${key} in ${configPath}`);
-  return config.replace(pattern, `$1${JSON.stringify(value)}`);
-};
-
-const confirmAction = async (message: string) => {
-  const answer = await confirm({
-    message,
-    active: "Delete",
-    inactive: "Keep",
-    initialValue: false,
-  });
-  if (isCancel(answer)) {
-    cancel("Destruction cancelled.");
-    return false;
-  }
-  return answer;
-};
-
-const destroy = async () => {
-  intro("cf-fs destruction");
-  const workerName = await requiredText("Worker name", "");
-  let bucketName: string | undefined;
-  try {
-    const versions = JSON.parse(
-      (await runWrangler(["versions", "list", "--name", workerName, "--json"]))
-        .stdout ?? "",
-    ) as WorkerVersion[];
-    const latest = versions[0];
-    if (latest) {
-      const details = JSON.parse(
-        (
-          await runWrangler([
-            "versions",
-            "view",
-            latest.id,
-            "--name",
-            workerName,
-            "--json",
-          ])
-        ).stdout ?? "",
-      ) as WorkerVersionDetails;
-      bucketName = details.resources?.bindings?.find(
-        (binding) => binding.type === "r2_bucket" && binding.bucket_name,
-      )?.bucket_name;
+program
+  .command("list")
+  .description("List managed instance tags and Worker URLs")
+  .action(async () => {
+    let subdomain: string | undefined;
+    for await (const { id, tags } of scripts.list({
+      ...account,
+      tags: `${marker}:yes`,
+    })) {
+      const tag = tags
+        ?.find((tag) => tag.startsWith(tagPrefix))
+        ?.slice(tagPrefix.length);
+      if (tag && id === workerName(tag)) {
+        subdomain ??= (await cloudflare.workers.subdomains.get(account))
+          .subdomain;
+        console.log(`${tag}\thttps://${id}.${subdomain}.workers.dev`);
+      }
     }
-  } catch (error) {
-    log.error(
-      `Unable to find or inspect Worker ${workerName}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+    if (subdomain === undefined) console.log("No managed instances found.");
+  });
+
+program
+  .command("deploy <tag> <username> <password>")
+  .description("Deploy a new instance")
+  .action(async (tag: string, username: string, password: string) => {
+    const worker = workerName(tag);
+    const bucket = `${worker}-data`;
+    const { result } = await scripts.list(account);
+    if (result.some(({ id }) => id === worker))
+      throw new Error(`Worker ${worker} already exists.`);
+
+    const cwd = join(import.meta.dirname, "..");
+    const { durable_objects, ...config } = Bun.JSONC.parse(
+      await readFile(join(cwd, "wrangler.jsonc"), "utf8"),
+    ) as Pick<
+      ScriptUpdateParams.Metadata,
+      "compatibility_date" | "compatibility_flags" | "exports" | "observability"
+    > & {
+      durable_objects: { bindings: { name: string; class_name: string }[] };
+    };
+
+    const form = new FormData();
+    form.set(
+      "index.js",
+      new Blob([await readFile(join(cwd, "dist/index.js"))], {
+        type: "application/javascript+module",
+      }),
+      "index.js",
     );
-    outro("Destruction stopped.");
-    return;
-  }
-
-  log.error(`Danger: deleting Worker ${workerName} cannot be undone.`);
-  if (!(await confirmAction(`Delete Worker ${workerName}?`))) {
-    outro("Destruction cancelled.");
-    return;
-  }
-
-  const worker = spinner();
-  worker.start(`Deleting Worker ${workerName}`);
-  await runWrangler(["delete", workerName]);
-  worker.stop(`Deleted Worker ${workerName}`);
-
-  if (!bucketName) {
-    outro("Worker deleted. No R2 bucket binding was found.");
-    return;
-  }
-  log.error(
-    `Danger: deleting R2 bucket ${bucketName} permanently deletes all stored objects.`,
-  );
-  if (
-    !(await confirmAction(
-      `Delete R2 bucket ${bucketName} and all objects in it?`,
-    ))
-  ) {
-    outro(`Worker deleted. R2 bucket ${bucketName} was kept.`);
-    return;
-  }
-
-  const bucket = spinner();
-  bucket.start(`Deleting R2 bucket ${bucketName}`);
-  await runWrangler(["r2", "bucket", "delete", bucketName]);
-  bucket.stop(`Deleted R2 bucket ${bucketName}`);
-  outro("Destruction complete.");
-};
-
-const main = async () => {
-  const command = process.argv[2];
-  if (command === "destroy") {
-    await destroy();
-    return;
-  }
-  if (command !== "deploy") {
-    console.error("Usage: cf-fs <deploy|destroy>");
-    process.exitCode = 1;
-    return;
-  }
-
-  intro("部署 cf-fs / Deploy cf-fs");
-  await authenticate();
-  const config = await readFile(configPath, "utf8").catch(() => "");
-  const workerName = await requiredText(
-    "请输入 Worker 名称 / Enter the Worker name",
-    config.match(/"name"\s*:\s*"([^"]+)"/)?.[1] ?? defaults.workerName,
-  );
-  try {
-    const versions = JSON.parse(
-      (await runWrangler(["versions", "list", "--name", workerName, "--json"]))
-        .stdout ?? "",
-    ) as WorkerVersion[];
-    if (versions.length > 0) {
-      log.error(
-        `Worker ${workerName} 已存在 / Worker ${workerName} already exists.`,
-      );
-      outro(
-        "请使用 destroy 命令清理后再部署 / Run bun run destroy:interactive before deploying again.",
-      );
-      return;
-    }
-  } catch {
-    // Wrangler reports a missing Worker as a failed versions query.
-  }
-  const bucketName = await requiredText(
-    "请输入 R2 bucket 名称 / Enter the R2 bucket name",
-    config.match(/"bucket_name"\s*:\s*"([^"]+)"/)?.[1] ?? defaults.bucketName,
-  );
-  const username = await requiredText(
-    "请输入 WebDAV 用户名 / Enter the WebDAV username",
-    defaults.username,
-  );
-  const passwordValue = await password({
-    message: "请输入 WebDAV 密码 / Enter the WebDAV password",
-    validate: (value) =>
-      value ? undefined : "密码不能为空 / Password cannot be empty",
+    form.set(
+      "metadata",
+      JSON.stringify({
+        compatibility_date: config.compatibility_date,
+        compatibility_flags: config.compatibility_flags,
+        exports: config.exports,
+        observability: config.observability,
+        main_module: "index.js",
+        tags: [marker, `${tagPrefix}${tag}`],
+        bindings: [
+          ...durable_objects.bindings.map((binding) => ({
+            ...binding,
+            type: "durable_object_namespace" as const,
+          })),
+          { name: "BUCKET", type: "r2_bucket", bucket_name: bucket },
+          { name: "USERNAME", type: "secret_text", text: username },
+          { name: "PASSWORD", type: "secret_text", text: password },
+        ],
+      } satisfies ScriptUpdateParams.Metadata),
+    );
+    const { subdomain } = await cloudflare.workers.subdomains.get(account);
+    await buckets.create({ ...account, name: bucket });
+    await cloudflare.put(
+      `/accounts/${account.account_id}/workers/scripts/${worker}`,
+      { body: form },
+    );
+    await scripts.subdomain.create(worker, { ...account, enabled: true });
+    console.log(`${tag}\thttps://${worker}.${subdomain}.workers.dev`);
   });
-  if (isCancel(passwordValue)) {
-    cancel("部署已取消 / Deployment cancelled.");
-    return;
-  }
 
-  const updatedConfig = config
-    ? replaceConfigValue(
-        replaceConfigValue(config, "name", workerName),
-        "bucket_name",
-        bucketName,
+program
+  .command("destroy <tag>")
+  .description("Delete an instance and its stored data")
+  .action(async (tag: string) => {
+    const worker = workerName(tag);
+    const bucket = `${worker}-data`;
+    const { result } = await scripts.list({
+      ...account,
+      tags: `${marker}:yes`,
+    });
+    if (
+      !result.some(
+        ({ id, tags }) => id === worker && tags?.includes(`${tagPrefix}${tag}`),
       )
-    : `${JSON.stringify(
-        {
-          name: workerName,
-          main: fileURLToPath(
-            String(new URL("../src/index.ts", import.meta.url)),
-          ),
-          compatibility_date: "2026-07-27",
-          compatibility_flags: ["nodejs_compat"],
-          r2_buckets: [{ binding: "BUCKET", bucket_name: bucketName }],
-          durable_objects: {
-            bindings: [
-              { name: "FileSystemState", class_name: "FileSystemState" },
-              { name: "WebDavState", class_name: "WebDavState" },
-            ],
-          },
-        },
-        null,
-        2,
-      )}\n`;
-  await writeFile(configPath, updatedConfig);
+    )
+      program.error(`No managed instance found for tag "${tag}".`);
 
-  const storage = spinner();
-  storage.start(
-    `正在创建或复用 R2 bucket ${bucketName} / Creating or reusing R2 bucket ${bucketName}`,
-  );
-  let bucketStatus: "created" | "existing";
-  try {
-    await runWrangler(["r2", "bucket", "info", bucketName, "--json"]);
-    bucketStatus = "existing";
-  } catch {
-    await runWrangler(["r2", "bucket", "create", bucketName]);
-    bucketStatus = "created";
-  }
-  storage.stop(
-    bucketStatus === "created"
-      ? `已创建 R2 bucket ${bucketName} / Created R2 bucket ${bucketName}`
-      : `正在使用已有 R2 bucket ${bucketName} / Using existing R2 bucket ${bucketName}`,
-  );
+    const { bindings } = await scripts.scriptAndVersionSettings.get(
+      worker,
+      account,
+    );
+    if (
+      !bindings?.some(
+        (binding) =>
+          binding.type === "r2_bucket" &&
+          binding.name === "BUCKET" &&
+          binding.bucket_name === bucket,
+      )
+    )
+      throw new Error(`Unexpected R2 binding for ${tag}`);
 
-  const secrets = spinner();
-  secrets.start("正在设置 Worker 密钥 / Setting Worker secrets");
-  await runWrangler(
-    ["secret", "put", "USERNAME", "--name", workerName],
-    `${username}\n`,
-  );
-  await runWrangler(
-    ["secret", "put", "PASSWORD", "--name", workerName],
-    `${passwordValue}\n`,
-  );
-  secrets.stop("Worker 密钥设置完成 / Worker secrets configured");
+    await scripts.delete(worker, account);
+    const path = `/accounts/${account.account_id}/r2/buckets/${bucket}/jobs`;
+    let { result: job } = await cloudflare.post<{
+      result: { id: string; status: string };
+    }>(path, { body: { jobType: "prefixDelete", prefix: "" } });
+    while (job.status === "ENQUEUED" || job.status === "RUNNING") {
+      await setTimeout(1000);
+      ({ result: job } = await cloudflare.get<{ result: typeof job }>(
+        `${path}/${job.id}`,
+      ));
+    }
+    if (job.status !== "COMPLETED")
+      throw new Error(`R2 bucket cleanup failed for ${bucket}: ${job.status}`);
+    await buckets.delete(bucket, account);
+    console.log(`Destroyed ${tag}`);
+  });
 
-  const deployment = spinner();
-  deployment.start("正在部署 Worker / Deploying Worker");
-  const deployed = await runWrangler([
-    "deploy",
-    "--name",
-    workerName,
-    "--minify",
-  ]);
-  deployment.stop("Worker 部署完成 / Worker deployed");
-  const url = (deployed.stdout ?? "").match(/https:\/\/[^\s)]+/)?.[0];
-  outro(
-    url
-      ? `部署完成，访问地址：${url} / Deployment complete: ${url}`
-      : "部署完成 / Deployment complete.",
-  );
-};
-
-try {
-  await main();
-} catch (error) {
-  cancel(error instanceof Error ? error.message : String(error));
-  process.exitCode = 1;
-}
+await program.parseAsync();

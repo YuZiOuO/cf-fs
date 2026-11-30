@@ -1,0 +1,154 @@
+diff --git a/dist/Methods/COPY.js b/dist/Methods/COPY.js
+index d5d0cdafc1341f6c50439bef8f1719508e67e8fe..23bff2427e86961d8dd67310f2ea8781d83aaac9 100644
+--- a/dist/Methods/COPY.js
++++ b/dist/Methods/COPY.js
+@@ -158,6 +158,9 @@ export class COPY extends Method {
+                             await destinationResource.delete(response.locals.user);
+                         }
+                     }
++                    else if (topLevel && collection) {
++                        await destinationResource.delete(response.locals.user);
++                    }
+                     else {
+                         // If we get here, it either means the resource is locked,
+                         // undeletable, or contains something that's undeletable.
+@@ -195,6 +198,8 @@ export class COPY extends Method {
+                 }
+                 return destinationExists;
+             }, async (code, message, error) => {
++                if (topLevel && code !== 500)
++                    throw error;
+                 if (code === 500 && error) {
+                     if (error?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
+                         response.locals.debug('Stream Ended Early: %s', error.message);
+diff --git a/dist/Methods/MOVE.js b/dist/Methods/MOVE.js
+index 35d8855a670b0b730dae4bcdee9ba1580ebab0a7..818b4c18c9396f6d5951d63db9fc50768c29c4c1 100644
+--- a/dist/Methods/MOVE.js
++++ b/dist/Methods/MOVE.js
+@@ -161,6 +161,9 @@ export class MOVE extends Method {
+                             await destinationResource.delete(response.locals.user);
+                         }
+                     }
++                    else if (topLevel && collection) {
++                        await destinationResource.delete(response.locals.user);
++                    }
+                     else {
+                         // If we get here, it either means the resource is locked,
+                         // undeletable, or contains something that's undeletable.
+@@ -205,6 +208,8 @@ export class MOVE extends Method {
+                 }
+                 return { existed: destinationExists, result: true };
+             }, async (code, message, error) => {
++                if (topLevel && code !== 500)
++                    throw error;
+                 if (code === 500 && error) {
+                     if (error?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
+                         response.locals.debug('Stream Ended Early: %s', error.message);
+diff --git a/dist/Methods/Method.js b/dist/Methods/Method.js
+index b9ac0be03acc43e6608faf48824c15a9c2ceeaa0..9365acca1a415305bb5b5e5f5f07fec015743fbd 100644
+--- a/dist/Methods/Method.js
++++ b/dist/Methods/Method.js
+@@ -798,7 +798,13 @@ export class Method {
+      * string '%%' prepended to their name.
+      */
+     async parseXml(xml) {
+-        let parsed = await this.xmlParser.parseStringPromise(xml);
++        let parsed;
++        try {
++            parsed = await this.xmlParser.parseStringPromise(xml);
++        }
++        catch {
++            throw new BadRequestError('Invalid XML request body.');
++        }
+         let prefixes = {};
+         const rewriteAttributes = (input, namespace) => {
+             const output = {};
+@@ -863,18 +869,20 @@ export class Method {
+                     if (name === '$ns' || name === '$') {
+                         continue;
+                     }
+-                    const ns = (Array.isArray(input[name])
+-                        ? input[name][0].$ns
+-                        : input[name].$ns) || { local: name, uri: 'DAV:' };
+-                    let prefix = '';
+-                    if (name.includes(':')) {
+-                        prefix = name.split(':', 1)[0];
+-                        if (!(prefix in prefixes)) {
++                    const values = Array.isArray(input[name]) ? input[name] : [input[name]];
++                    for (const value of values) {
++                        const ns = value.$ns || { local: name, uri: 'DAV:' };
++                        const prefix = name.includes(':') ? name.split(':', 1)[0] : '';
++                        if (prefix && !(prefix in prefixes)) {
+                             prefixes[prefix] = ns.uri;
+                         }
++                        const el = ns.uri === 'DAV:' ? ns.local : `${ns.uri}%%${ns.local}`;
++                        const rewritten = recursivelyRewrite(value, curLang, el, prefix, curNamespaces, element === 'prop');
++                        if (Array.isArray(input[name]))
++                            (output[el] ??= []).push(rewritten);
++                        else
++                            output[el] = rewritten;
+                     }
+-                    const el = ns.uri === 'DAV:' ? ns.local : `${ns.uri}%%${ns.local}`;
+-                    output[el] = recursivelyRewrite(input[name], curLang, el, prefix, curNamespaces, element === 'prop');
+                 }
+                 return output;
+             }
+@@ -1007,7 +1015,10 @@ export class Method {
+                     if (topLevelObject == null) {
+                         setTopLevel = true;
+                     }
+-                    output[el] = recursivelyRewrite(input[name], curNamespacePrefixes, el, uri, namespaceToAdd);
++                    const rewritten = recursivelyRewrite(input[name], curNamespacePrefixes, el, uri, namespaceToAdd);
++                    output[el] = Object.hasOwn(output, el)
++                        ? [output[el], rewritten].flat()
++                        : rewritten;
+                     if (setTopLevel) {
+                         topLevelObject = output[el];
+                     }
+diff --git a/dist/Methods/UNLOCK.js b/dist/Methods/UNLOCK.js
+index 6bbdd32f97e3bf1a5f9a43c74674ba4a13996b1f..220683a1f53baa8cc0ff0a728b9bfea45c40f4d4 100644
+--- a/dist/Methods/UNLOCK.js
++++ b/dist/Methods/UNLOCK.js
+@@ -1,5 +1,4 @@
+ import { BadRequestError, ForbiddenError, NotAcceptableError, } from '../Errors/index.js';
+-import { MultiStatus, Status } from '../MultiStatus.js';
+ import { Method } from './Method.js';
+ export class UNLOCK extends Method {
+     async run(request, response) {
+@@ -55,13 +54,8 @@ export class UNLOCK extends Method {
+             })) {
+                 return;
+             }
+-            const multiStatus = new MultiStatus();
+-            let status = new Status(url, 412); // Precondition Failed
+-            status.setBody({ error: [{ 'lock-token-matches-request-uri': {} }] });
+-            response.locals.errors.push(status);
+-            multiStatus.addStatus(status);
+-            const responseXml = await this.renderXml(multiStatus.render());
+-            this.setAndLogStatus(response, 207); // Multi-Status
++            const responseXml = await this.renderXml({ error: { 'lock-token-matches-request-uri': {} } });
++            this.setAndLogStatus(response, 409);
+             response.set({
+                 'Content-Type': `${contentType}; charset=utf-8`,
+             });
+diff --git a/dist/createServer.js b/dist/createServer.js
+index 20582a7e675a1139655f2393124150f2eab84a36..2b35d0f14eb087b8a1974b8df92de4b55513a6f0 100644
+--- a/dist/createServer.js
++++ b/dist/createServer.js
+@@ -1,6 +1,5 @@
+ import path from 'node:path';
+-import fs from 'node:fs';
+-import { fileURLToPath } from 'node:url';
++import pkg from '../package.json' with { type: 'json' };
+ import express from 'express';
+ import cookieParser from 'cookie-parser';
+ import createDebug from 'debug';
+@@ -11,8 +10,6 @@ import { HTTPStatusMessages } from './HTTPStatusMessages.js';
+ import { ForbiddenError, UnauthorizedError } from './Errors/index.js';
+ import { COPY, DELETE, GET_HEAD, LOCK, MKCOL, MOVE, OPTIONS, PROPFIND, PROPPATCH, PUT, UNLOCK, Method, } from './Methods/index.js';
+ const debug = createDebug('nephele:server');
+-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+-const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json')).toString());
+ /**
+  * A server middleware creator for Nephele, a WebDAV server library.
+  *

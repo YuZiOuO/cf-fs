@@ -1,23 +1,13 @@
-import eslint from "@eslint/js";
+import js from "@eslint/js";
+import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
-export default tseslint.config(
-  {
-    ignores: ["worker-configuration.d.ts", ".wrangler/**"],
-  },
-  eslint.configs.recommended,
+export default defineConfig(
+  globalIgnores(["worker-configuration.d.ts", ".wrangler/", "dist/"]),
+  js.configs.recommended,
   {
     files: ["**/*.ts"],
     extends: [tseslint.configs.recommendedTypeChecked],
-    languageOptions: {
-      parserOptions: {
-        projectService: true,
-      },
-    },
-    rules: {
-      "@typescript-eslint/no-unsafe-argument": "off",
-      "@typescript-eslint/no-unsafe-assignment": "off",
-      "@typescript-eslint/no-unsafe-member-access": "off",
-    },
+    languageOptions: { parserOptions: { projectService: true } },
   },
 );

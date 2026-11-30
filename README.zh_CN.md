@@ -2,75 +2,48 @@
 
 [English](README.md)
 
-`cf-fs` 是运行在 Cloudflare Workers 上、以文件系统语义为核心的文件存储服务。
-WebDAV 与浏览器界面是同一套文件系统实现之上的访问层。
+一键部署免费的轻量、可扩展 WebDAV 云盘。
 
-文件内容存储在 Cloudflare R2，协调与元数据由 Cloudflare Durable Objects 管理。
+`cf-fs` 在 Cloudflare Workers 上提供类 POSIX 文件系统，可通过 WebDAV 客户端或内置浏览器界面访问。
 
-## 抽象分层
-
-实现分为三层：
-
-- 访问层将 WebDAV 与浏览器请求转换为文件系统操作。
-- 文件系统层负责路径、资源、目录及文件操作语义。
-- 存储层将元数据保存在 Durable Objects 中，并通过对象存储接口保存文件内容，当前后端为 R2。
-
-这种分层允许后续增加访问协议和存储后端，而无需重复实现文件系统语义。
-
-## 实现状态
-
-- [x] [RFC 4918](https://www.rfc-editor.org/rfc/rfc4918) — WebDAV Class 1 与 Class 2
-- [x] [RFC 6578](https://www.rfc-editor.org/rfc/rfc6578) — 集合同步
-- [x] [RFC 4331](https://www.rfc-editor.org/rfc/rfc4331) — WebDAV 配额与大小属性
-- [x] [RFC 5689](https://www.rfc-editor.org/rfc/rfc5689) — 扩展 MKCOL
-- [ ] WebDAV 请求处理与文件系统变更之间的原子一致性及失败恢复
-
-通过 [Apache Litmus](https://github.com/notroj/litmus) WebDAV 兼容性测试套件
-进行验证。Litmus 测试通过不代表完整符合上述 RFC 的所有要求。
+即使并发请求由不同的 Worker 实例处理，文件系统也会维护多请求一致性，接入的储存后端只需提供一些原子能力。
+不同文件可并行写入，常规读写通过请求内元数据复用和流式传输保持低开销。
 
 ## 部署
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/YuZiOuO/cf-fs)
-
-通过 Wrangler 交互式部署：
+通过 CLI 部署和管理实例。
 
 ```bash
-bunx cf-fs deploy
+bunx cf-fs deploy <tag> <用户名> <密码>
+bunx cf-fs list
+bunx cf-fs destroy <tag>
 ```
 
-如需移除部署，运行交互式销毁命令。删除 Worker 需要显式确认，是否同时删除
-R2 bucket 由用户选择。
+缺少凭据时，CLI 会提示如何设置 `CLOUDFLARE_ACCOUNT_ID` 和
+`CLOUDFLARE_API_TOKEN`，并给出通过 Wrangler 获取凭据的步骤。
+账号需启用 Workers 子域名，令牌需拥有 Workers Scripts 和 R2 Storage 的写权限。
 
-```bash
-bunx cf-fs destroy
-```
+每个实例使用唯一的 tag。`list` 列出每个受管理实例的 tag 和 Worker 地址。
+`destroy` 会永久删除该实例的 Worker、专用 R2 桶及其中的数据。
 
-<details>
-<summary>手动部署</summary>
+## 抽象分层
 
-```bash
-bun install
+- 访问层将 WebDAV 与浏览器请求转换为文件系统操作。
+- 文件系统层为两种访问方式提供统一的路径、目录和文件操作语义。
+- 默认存储后端通过 R2 保存文件内容，通过 Durable Objects 管理元数据与协调。
 
-# 交互式地登录 Cloudflare，如果你已登录，忽略这步
-bunx wrangler login
+使用类POSIX接口，因此你可以自行接入新的访问协议和存储后端。
 
-# 创建 R2 bucket
-bunx wrangler r2 bucket create webdav # 注意:如果需要使用其他名称，请同时修改 wrangler.jsonc 中的绑定。
+后续会继续完善管理 CLI 和控制面，并支持在同一个文件系统中挂载多个存储后端。
 
-# 部署
-bun run deploy # 命令会输出 Worker 的 HTTPS 地址。
+## 本地开发
 
-# 交互式地设定 WebDAV 用户名与密码
-# 执行后马上生效
-bunx wrangler secret put USERNAME
-bunx wrangler secret put PASSWORD
-```
-
-</details>
-
-本地开发时，变量从 `.dev.vars` 中读取：
+运行 `bun install` 安装依赖，然后在 `.dev.vars` 中设置本地凭据。
 
 ```text
 USERNAME=your-username
 PASSWORD=your-password
 ```
+
+运行 `bun run dev` 启动本地 Worker，或运行 `bun run build` 在 `dist/` 生成 CLI
+使用的部署产物。项目使用 [Litmus](https://github.com/notroj/litmus) 套件验证 WebDAV 兼容性。
