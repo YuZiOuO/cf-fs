@@ -9,20 +9,22 @@ provides eventual consistency across Worker instances and lets writes to
 different files run in parallel. File transfers stream, and each request
 reuses the metadata it loads.
 
-## Deployment
+## Quick start
 
 ```bash
-bunx cf-fs deploy <tag> <username> <password>
-bunx cf-fs list
-bunx cf-fs destroy <tag>
+bunx cf-fs login # Sign in to Cloudflare
+bunx cf-fs deploy <tag> <username> <password> # Deploy a new instance
+bunx cf-fs list # List instances and their URLs
+bunx cf-fs destroy <tag> # Delete an instance
+bunx cf-fs logout # Sign out
 ```
 
-If credentials are missing, the CLI explains how to set `CLOUDFLARE_ACCOUNT_ID`
-and `CLOUDFLARE_API_TOKEN`, including where to find them in Wrangler. You'll need
-a Workers subdomain and a token with write access to Workers Scripts and R2 Storage.
+Use a unique tag for each instance. The username and password you set during
+deployment are the credentials you’ll use to access the drive.
 
-Pick a unique tag for each instance. `list` prints tags and Worker URLs.
-`destroy` permanently deletes the Worker, its R2 bucket, and any files it contains.
+> [!WARNING]
+> `destroy` permanently deletes the instance’s Worker, its R2 bucket, and **all
+> data in that bucket**.
 
 ## Storage and extensions
 

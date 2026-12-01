@@ -9,22 +9,20 @@
 支持将并发请求分配给不同的 Worker 实例处理，文件系统将维护多请求最终一致性，接入的储存后端只需提供少量原子能力。
 不同文件可并行写入，常规读写通过请求内元数据复用和流式传输保持低开销。
 
-## 部署
-
-通过 CLI 部署和管理实例。
+## 快速入门
 
 ```bash
-bunx cf-fs deploy <tag> <用户名> <密码>
-bunx cf-fs list
-bunx cf-fs destroy <tag>
+bunx cf-fs login # 登录
+bunx cf-fs deploy <tag> <用户名> <密码> # 创建实例
+bunx cf-fs list # 列出所有实例与域名
+bunx cf-fs destroy <tag> # 销毁实例
+bunx cf-fs logout # 登出
 ```
 
-缺少凭据时，CLI 会提示如何设置 `CLOUDFLARE_ACCOUNT_ID` 和
-`CLOUDFLARE_API_TOKEN`，并给出通过 Wrangler 获取凭据的步骤。
-账号需启用 Workers 子域名，令牌需拥有 Workers Scripts 和 R2 Storage 的写权限。
+每个实例使用唯一的 tag。部署时指定的用户名和密码用于访问云盘。
 
-每个实例使用唯一的 tag。`list` 列出每个受管理实例的 tag 和 Worker 地址。
-`destroy` 会永久删除该实例的 Worker、专用 R2 桶及其中的数据。
+> [!WARNING]
+> `destroy` 会永久删除该实例的 Worker、专用 R2 桶及**其中的数据**。
 
 ## 抽象
 
