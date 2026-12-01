@@ -1,6 +1,6 @@
 {
   "name": "cf-fs",
-  "version": "1.0.0-beta",
+  "version": "0.0.0-development",
   "description": "A Cloudflare-native file storage service with WebDAV and browser access.",
   "license": "MIT",
   "type": "module",
@@ -33,23 +33,25 @@
     "check": "prettier --check . && bun run lint && tsc --noEmit && bun run test"
   },
   "dependencies": {
+    "cli-auth": "0.1.0-beta.0",
     "cloudflare": "^7.3.0",
     "commander": "^15.1.0",
     "hono": "^4.13.2",
-    "mime-types": "3.0.2",
+    "mime-types": "^3.0.2",
     "nephele": "1.0.0-alpha.71",
     "unix-permissions": "^6.0.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/express": "5.0.6",
+    "@types/express": "^5.0.6",
     "@types/mime-types": "^3.0.1",
     "@types/node": "^26.1.2",
     "eslint": "^10.8.0",
     "prettier": "^3.9.6",
     "semantic-release": "^25.0.9",
+    "typescript": "~6.0.3",
     "typescript-eslint": "^8.65.0",
-    "wrangler": "4.169.1"
+    "wrangler": "^4.169.1"
   },
   "patchedDependencies": {
     "nephele@1.0.0-alpha.71": "patches/nephele@1.0.0-alpha.71.patch"

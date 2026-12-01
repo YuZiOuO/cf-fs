@@ -10,9 +10,9 @@ updates:
     schedule:
       interval: "weekly"
     groups:
-        all:
-          patterns:
-            - "*"
-          update-types:
-            - "minor"
-            - "patch"
+      all:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"

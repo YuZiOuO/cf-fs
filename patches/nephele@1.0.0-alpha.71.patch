@@ -1,12 +1,12 @@
 diff --git a/dist/Methods/COPY.js b/dist/Methods/COPY.js
-index d5d0cdafc1341f6c50439bef8f1719508e67e8fe..23bff2427e86961d8dd67310f2ea8781d83aaac9 100644
+index d5d0cdafc1341f6c50439bef8f1719508e67e8fe..572309dccb08b8f3fed7215a445d6b5b654f04fb 100644
 --- a/dist/Methods/COPY.js
 +++ b/dist/Methods/COPY.js
 @@ -158,6 +158,9 @@ export class COPY extends Method {
                              await destinationResource.delete(response.locals.user);
                          }
                      }
-+                    else if (topLevel && collection) {
++                    else if (topLevel && collection && !(await destinationResource.isCollection())) {
 +                        await destinationResource.delete(response.locals.user);
 +                    }
                      else {
@@ -16,20 +16,20 @@ index d5d0cdafc1341f6c50439bef8f1719508e67e8fe..23bff2427e86961d8dd67310f2ea8781
                  }
                  return destinationExists;
              }, async (code, message, error) => {
-+                if (topLevel && code !== 500)
++                if (topLevel && code === 412)
 +                    throw error;
                  if (code === 500 && error) {
                      if (error?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
                          response.locals.debug('Stream Ended Early: %s', error.message);
 diff --git a/dist/Methods/MOVE.js b/dist/Methods/MOVE.js
-index 35d8855a670b0b730dae4bcdee9ba1580ebab0a7..818b4c18c9396f6d5951d63db9fc50768c29c4c1 100644
+index 35d8855a670b0b730dae4bcdee9ba1580ebab0a7..22208a918b4ca58c01710e60288113b562f196f9 100644
 --- a/dist/Methods/MOVE.js
 +++ b/dist/Methods/MOVE.js
 @@ -161,6 +161,9 @@ export class MOVE extends Method {
                              await destinationResource.delete(response.locals.user);
                          }
                      }
-+                    else if (topLevel && collection) {
++                    else if (topLevel && collection && !(await destinationResource.isCollection())) {
 +                        await destinationResource.delete(response.locals.user);
 +                    }
                      else {
@@ -39,7 +39,7 @@ index 35d8855a670b0b730dae4bcdee9ba1580ebab0a7..818b4c18c9396f6d5951d63db9fc5076
                  }
                  return { existed: destinationExists, result: true };
              }, async (code, message, error) => {
-+                if (topLevel && code !== 500)
++                if (topLevel && code === 412)
 +                    throw error;
                  if (code === 500 && error) {
                      if (error?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
