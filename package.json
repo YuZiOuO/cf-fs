@@ -48,7 +48,7 @@
     "@types/node": "^26.1.2",
     "eslint": "^10.8.0",
     "prettier": "^3.9.6",
-    "semantic-release": "^25.0.9",
+    "semantic-release": "^26.0.1",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.65.0",
     "wrangler": "^4.169.1"
