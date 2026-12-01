@@ -11,6 +11,8 @@
 
 ## 快速入门
 
+请先安装 Bun，以下命令使用 `bunx`。
+
 ```bash
 bunx cf-fs login # 登录
 bunx cf-fs deploy <tag> <用户名> <密码> # 创建实例

@@ -11,6 +11,8 @@ reuses the metadata it loads.
 
 ## Quick start
 
+Install Bun first. The examples below use `bunx`.
+
 ```bash
 bunx cf-fs login # Sign in to Cloudflare
 bunx cf-fs deploy <tag> <username> <password> # Deploy a new instance
