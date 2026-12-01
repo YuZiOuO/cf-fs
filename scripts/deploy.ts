@@ -2,37 +2,102 @@
 
 import Cloudflare from "cloudflare";
 import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
+import { CliAuthError, createCliAuth, fileLock, fileStorage } from "cli-auth";
 import { Command } from "commander";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
 declare const Bun: { JSONC: { parse(text: string): unknown } };
 
-const account = { account_id: process.env.CLOUDFLARE_ACCOUNT_ID ?? "" };
-const cloudflare = new Cloudflare({ maxRetries: 0 });
-const { scripts } = cloudflare.workers;
-const { buckets } = cloudflare.r2;
+let account: { account_id: string };
+let cloudflare: Cloudflare;
 const marker = "cf-fs-managed";
 const tagPrefix = "cf-fs-instance:";
 const workerName = (tag: string) =>
   `cf-fs-${createHash("sha256").update(tag).digest("hex").slice(0, 32)}`;
 
-const program = new Command("cf-fs").hook("preAction", (command) => {
-  if (!account.account_id || !process.env.CLOUDFLARE_API_TOKEN)
-    command.error(`Set your Cloudflare credentials:
-  export CLOUDFLARE_ACCOUNT_ID="your-account-id"
-  export CLOUDFLARE_API_TOKEN="your-api-token"
+const clientId = "71ae241f48b639966dc6f9a4ebe832c4";
+const program = new Command("cf-fs");
+const credentialsDir = join(
+  process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
+  "cf-fs",
+  createHash("sha256").update(clientId).digest("hex"),
+);
+const auth = createCliAuth({
+  strategy: "authorization-code",
+  clientId,
+  provider: {
+    metadata: {
+      authorizationEndpoint: "https://dash.cloudflare.com/oauth2/auth",
+      tokenEndpoint: "https://dash.cloudflare.com/oauth2/token",
+      revocationEndpoint: "https://dash.cloudflare.com/oauth2/revoke",
+    },
+  },
+  callbackPort: 8977,
+  scope: "workers-scripts.admin workers-r2.write offline_access",
+  storage: fileStorage({ dir: credentialsDir }).withLock(
+    fileLock({ lockPath: join(credentialsDir, "credentials.lock") }),
+  ),
+});
 
-With Wrangler, first run \`bunx wrangler login\`. Find your account ID with
-\`bunx wrangler whoami\` and copy only the token from \`bunx wrangler auth token\`.`);
+program
+  .command("login")
+  .description("Log in through Cloudflare OAuth")
+  .action(async (_options, command: Command) => {
+    await auth.login({
+      onAuthorization: (url) =>
+        console.log(`Open this URL in your browser:\n${url}`),
+    });
+    await connect(command);
+    console.log("Logged in to Cloudflare.");
+  });
+
+program
+  .command("logout")
+  .description("Log out of Cloudflare")
+  .action(async () => {
+    await auth.logout();
+    console.log("Logged out of Cloudflare.");
+  });
+
+async function connect(command: Command) {
+  try {
+    cloudflare = new Cloudflare({
+      apiToken: await auth.getToken(),
+      apiKey: null,
+      apiEmail: null,
+      userServiceKey: null,
+      baseURL: "https://api.cloudflare.com/client/v4",
+      maxRetries: 0,
+    });
+  } catch (error) {
+    if (error instanceof CliAuthError && error.code === "token.refresh_failed")
+      command.error("Run `cf-fs login` to authorize access to Cloudflare.");
+    throw error;
+  }
+  const {
+    result: [first, second],
+  } = await cloudflare.accounts.list({ per_page: 2 });
+  if (!first || second)
+    command.error(
+      "Could not determine your Cloudflare account. Run `cf-fs login` again.",
+    );
+  account = { account_id: first.id };
+}
+
+program.hook("preAction", async (_program, command) => {
+  if (command.name() !== "login" && command.name() !== "logout")
+    await connect(command);
 });
 
 program
   .command("list")
   .description("List managed instance tags and Worker URLs")
   .action(async () => {
+    const { scripts } = cloudflare.workers;
     let subdomain: string | undefined;
     for await (const { id, tags } of scripts.list({
       ...account,
@@ -54,6 +119,8 @@ program
   .command("deploy <tag> <username> <password>")
   .description("Deploy a new instance")
   .action(async (tag: string, username: string, password: string) => {
+    const { scripts } = cloudflare.workers;
+    const { buckets } = cloudflare.r2;
     const worker = workerName(tag);
     const bucket = `${worker}-data`;
     const { result } = await scripts.list(account);
@@ -112,6 +179,8 @@ program
   .command("destroy <tag>")
   .description("Delete an instance and its stored data")
   .action(async (tag: string) => {
+    const { scripts } = cloudflare.workers;
+    const { buckets } = cloudflare.r2;
     const worker = workerName(tag);
     const bucket = `${worker}-data`;
     const { result } = await scripts.list({
