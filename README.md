@@ -1,13 +1,15 @@
-# cf-fs
+<div align="center">
+  <img src=".github/cf-fs-banner.png" alt="cf-fs · WebDAV / Cloudflare R2" width="960" />
+  <p><strong>A lightweight, extensible WebDAV drive you can deploy for free in one command.</strong></p>
+  <p><a href="README.zh_CN.md">简体中文</a></p>
+</div>
 
-[简体中文](README.zh_CN.md)
+`cf-fs` is a POSIX-style filesystem for Cloudflare Workers. Access your files
+with a WebDAV client or manage them through the built-in web interface.
 
-Deploy your own lightweight WebDAV drive on Cloudflare's free tiers with one command.
-
-WebDAV clients and the built-in browser share a POSIX-style filesystem. It
-provides eventual consistency across Worker instances and lets writes to
-different files run in parallel. File transfers stream, and each request
-reuses the metadata it loads.
+- **Concurrent requests** — Worker instances can handle requests in parallel while the filesystem maintains eventual consistency.
+- **Pluggable storage** — Add a backend by implementing a handful of atomic operations.
+- **One-command deployment** — Use the CLI to deploy a ready-to-use drive on Cloudflare's free tier with the included R2 and Durable Objects backend.
 
 ## Quick start
 
