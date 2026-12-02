@@ -1,0 +1,12 @@
+[fmt]
+ignorePatterns = [
+  "worker-configuration.d.ts",
+  ".wrangler/",
+  "dist/",
+  "bun.lock",
+  "**/*.md",
+]
+
+[lint]
+typeAware = true
+ignorePatterns = ["worker-configuration.d.ts", ".wrangler/", "dist/"]

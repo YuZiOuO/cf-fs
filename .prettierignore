@@ -1,5 +1,0 @@
-worker-configuration.d.ts
-.wrangler/
-dist/
-bun.lock
-*.md
