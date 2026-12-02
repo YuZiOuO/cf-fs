@@ -145,7 +145,7 @@ program
     const bucket = `${worker}-data`;
     const { result } = await scripts.list(account);
     if (result.some(({ id }) => id === worker))
-      throw new Error(`Worker ${worker} already exists.`);
+      program.error(`Instance "${tag}" already exists.`);
 
     const cwd = join(import.meta.dirname, "..");
     const { durable_objects, ...config } = Bun.JSONC.parse(

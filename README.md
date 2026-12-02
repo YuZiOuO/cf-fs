@@ -48,8 +48,8 @@ mounting multiple backends in one filesystem.
 ```bash
 bunx cf-fs domain attach <hostname> <tag> # Attach a custom domain
 bunx cf-fs domain detach <hostname> # Detach a custom domain
-bunx cf-fs domain sign <hostname> <cert-tag> # Issue a client certificate
-bunx cf-fs domain unsign <hostname> <cert-tag> # Revoke a client certificate
+bunx cf-fs domain sign <hostname> # Issue a client certificate
+bunx cf-fs domain unsign <hostname> <cert-id> # Revoke a client certificate
 bunx cf-fs domain certs <hostname> # List active client certificates
 ```
 

@@ -42,8 +42,8 @@ bunx cf-fs logout # 登出
 ```bash
 bunx cf-fs domain attach <hostname> <tag> # 绑定自定义域名
 bunx cf-fs domain detach <hostname> # 解绑自定义域名
-bunx cf-fs domain sign <hostname> <cert-tag> # 签发客户端证书
-bunx cf-fs domain unsign <hostname> <cert-tag> # 吊销客户端证书
+bunx cf-fs domain sign <hostname> # 签发客户端证书
+bunx cf-fs domain unsign <hostname> <cert-id> # 吊销客户端证书
 bunx cf-fs domain certs <hostname> # 列出有效的客户端证书
 ```
 
