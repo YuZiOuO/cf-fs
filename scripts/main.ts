@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
-import { registerDomainCommands } from "./domains";
+import { domains } from "./domains";
 
 declare const Bun: { JSONC: { parse(text: string): unknown } };
 
@@ -245,7 +245,10 @@ program
     console.log(`Destroyed ${tag}`);
   });
 
-program.commandsGroup("Domains:");
-registerDomainCommands(program, () => ({ cloudflare, account }), workerName);
+program.addCommand(
+  domains
+    .create(() => ({ cloudflare, account }), workerName)
+    .helpGroup("Domains:"),
+);
 
 await program.parseAsync();
