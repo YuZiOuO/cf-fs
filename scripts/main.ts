@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { domains } from "./domains";
 
 declare const Bun: { JSONC: { parse(text: string): unknown } };
 
@@ -37,11 +38,14 @@ const auth = createCliAuth({
     },
   },
   callbackPort: 8977,
-  scope: "workers-scripts.admin workers-r2.write offline_access",
+  scope:
+    "workers-scripts.admin workers-r2.write ssl-and-certificates.write zone-waf.write offline_access",
   storage: fileStorage({ dir: credentialsDir }).withLock(
     fileLock({ lockPath: join(credentialsDir, "credentials.lock") }),
   ),
 });
+
+program.commandsGroup("Account:");
 
 program
   .command("login")
@@ -93,26 +97,42 @@ program.hook("preAction", async (_program, command) => {
     await connect(command);
 });
 
+program.commandsGroup("Instances:");
+
 program
   .command("list")
-  .description("List managed instance tags and Worker URLs")
+  .description("List managed instances and their URLs and custom domains")
   .action(async () => {
-    const { scripts } = cloudflare.workers;
-    let subdomain: string | undefined;
-    for await (const { id, tags } of scripts.list({
+    const { scripts, subdomains, domains } = cloudflare.workers;
+    const { result } = await scripts.list({
       ...account,
       tags: `${marker}:yes`,
-    })) {
+    });
+    const instances = result.flatMap(({ id, tags }) => {
       const tag = tags
         ?.find((tag) => tag.startsWith(tagPrefix))
         ?.slice(tagPrefix.length);
-      if (tag && id === workerName(tag)) {
-        subdomain ??= (await cloudflare.workers.subdomains.get(account))
-          .subdomain;
-        console.log(`${tag}\thttps://${id}.${subdomain}.workers.dev`);
-      }
+      return tag && id === workerName(tag) ? [{ id, tag }] : [];
+    });
+    if (instances.length === 0) {
+      console.log("No managed instances found.");
+      return;
     }
-    if (subdomain === undefined) console.log("No managed instances found.");
+
+    const [{ subdomain }, { result: bindings }] = await Promise.all([
+      subdomains.get(account),
+      domains.list(account),
+    ]);
+    const domainsByWorker = Map.groupBy(bindings, ({ service }) => service);
+    console.log("TAG\tURL\tCUSTOM_DOMAINS");
+    for (const { id, tag } of instances) {
+      const hostnames = domainsByWorker
+        .get(id)
+        ?.map(({ hostname }) => hostname);
+      console.log(
+        `${tag}\thttps://${id}.${subdomain}.workers.dev\t${hostnames?.join(",") ?? ""}`,
+      );
+    }
   });
 
 program
@@ -125,7 +145,7 @@ program
     const bucket = `${worker}-data`;
     const { result } = await scripts.list(account);
     if (result.some(({ id }) => id === worker))
-      throw new Error(`Worker ${worker} already exists.`);
+      program.error(`Instance "${tag}" already exists.`);
 
     const cwd = join(import.meta.dirname, "..");
     const { durable_objects, ...config } = Bun.JSONC.parse(
@@ -172,7 +192,7 @@ program
       { body: form },
     );
     await scripts.subdomain.create(worker, { ...account, enabled: true });
-    console.log(`${tag}\thttps://${worker}.${subdomain}.workers.dev`);
+    console.log(`TAG\tURL\n${tag}\thttps://${worker}.${subdomain}.workers.dev`);
   });
 
 program
@@ -224,5 +244,11 @@ program
     await buckets.delete(bucket, account);
     console.log(`Destroyed ${tag}`);
   });
+
+program.addCommand(
+  domains
+    .create(() => ({ cloudflare, account }), workerName)
+    .helpGroup("Domains:"),
+);
 
 await program.parseAsync();

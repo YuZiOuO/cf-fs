@@ -17,7 +17,7 @@
 ```bash
 bunx cf-fs login # 登录
 bunx cf-fs deploy <tag> <用户名> <密码> # 创建实例
-bunx cf-fs list # 列出所有实例与域名
+bunx cf-fs list # 列出实例详情
 bunx cf-fs destroy <tag> # 销毁实例
 bunx cf-fs logout # 登出
 ```
@@ -36,6 +36,16 @@ bunx cf-fs logout # 登出
 使用类POSIX接口，因此你可以自行接入新的访问协议和存储后端。
 
 后续会继续完善管理 CLI 和控制面，并支持在同一个文件系统中挂载多个存储后端。
+
+## 自定义域名与客户端证书
+
+```bash
+bunx cf-fs domain attach <hostname> <tag> # 绑定自定义域名
+bunx cf-fs domain detach <hostname> # 解绑自定义域名
+bunx cf-fs domain sign <hostname> # 签发客户端证书
+bunx cf-fs domain unsign <hostname> <cert-id> # 吊销客户端证书
+bunx cf-fs domain certs <hostname> # 列出有效的客户端证书
+```
 
 ## 性能测试
 

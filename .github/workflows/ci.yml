@@ -13,12 +13,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
       - run: bun install --frozen-lockfile
-      - name: Install Litmus
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y litmus
-      - run: bun run check
+      - parallel:
+          - run: bun fmt --check
+          - run: bun lint
+          - run: bun check
+          - name: Run Litmus
+            run: |
+              sudo apt-get update
+              sudo apt-get install -y litmus
+              bun run test
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -34,6 +40,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
       - uses: actions/setup-node@v7
         with:
           node-version: "lts/*"
