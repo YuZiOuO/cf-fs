@@ -21,6 +21,7 @@ bunx cf-fs deploy <tag> <username> <password> # Deploy a new instance
 bunx cf-fs list # List instances and their URLs
 bunx cf-fs destroy <tag> # Delete an instance
 bunx cf-fs logout # Sign out
+bunx cf-fs sign <tag> <hostname> # Issue a client certificate for a bound custom domain
 ```
 
 Use a unique tag for each instance. The username and password you set during

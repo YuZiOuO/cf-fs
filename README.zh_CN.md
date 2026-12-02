@@ -20,6 +20,7 @@ bunx cf-fs deploy <tag> <用户名> <密码> # 创建实例
 bunx cf-fs list # 列出所有实例与域名
 bunx cf-fs destroy <tag> # 销毁实例
 bunx cf-fs logout # 登出
+bunx cf-fs sign <tag> <hostname> # 为已绑定的自定义域名签发客户端证书
 ```
 
 每个实例使用唯一的 tag。部署时指定的用户名和密码用于访问云盘。

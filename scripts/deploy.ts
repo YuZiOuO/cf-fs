@@ -4,8 +4,9 @@ import Cloudflare from "cloudflare";
 import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { CliAuthError, createCliAuth, fileLock, fileStorage } from "cli-auth";
 import { Command } from "commander";
+import forge from "node-forge";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -37,7 +38,8 @@ const auth = createCliAuth({
     },
   },
   callbackPort: 8977,
-  scope: "workers-scripts.admin workers-r2.write offline_access",
+  scope:
+    "workers-scripts.admin workers-r2.write ssl-and-certificates.write zone-waf.write offline_access",
   storage: fileStorage({ dir: credentialsDir }).withLock(
     fileLock({ lockPath: join(credentialsDir, "credentials.lock") }),
   ),
@@ -173,6 +175,112 @@ program
     );
     await scripts.subdomain.create(worker, { ...account, enabled: true });
     console.log(`${tag}\thttps://${worker}.${subdomain}.workers.dev`);
+  });
+
+program
+  .command("sign <tag> <hostname>")
+  .description("Issue a client certificate and save it as a .pfx file")
+  .action(async (tag: string, requestedHostname: string) => {
+    const worker = workerName(tag);
+    const {
+      result: [domain],
+    } = await cloudflare.workers.domains.list({
+      ...account,
+      service: worker,
+      hostname: requestedHostname,
+    });
+    if (!domain)
+      program.error(`Attach "${requestedHostname}" to "${tag}" first.`);
+
+    const issuer = cloudflare.clientCertificates;
+    const { hostname } = domain;
+    const zone = { zone_id: domain.zone_id };
+    const { publicKey, privateKey } = forge.pki.rsa.generateKeyPair(2048);
+    const csr = forge.pki.createCertificationRequest();
+    csr.publicKey = publicKey;
+    csr.setSubject([{ shortName: "CN", value: worker }]);
+    csr.sign(privateKey, forge.md.sha256.create());
+    const certificate = await issuer.create({
+      ...zone,
+      csr: forge.pki.certificationRequestToPem(csr),
+      validity_days: 365,
+    });
+    const certificateId = certificate.id!;
+    const output = `${worker}-${certificateId}.pfx`;
+    try {
+      const bundle = forge.pkcs12.toPkcs12Asn1(
+        privateKey,
+        forge.pki.certificateFromPem(certificate.certificate!),
+        "",
+        { friendlyName: hostname, algorithm: "3des" },
+      );
+
+      const { rulesets } = cloudflare;
+      const phase = "http_request_firewall_custom";
+      const ref = `cf-fs-mtls-${createHash("sha256").update(hostname).digest("hex").slice(0, 32)}`;
+      const entry = await rulesets.phases
+        .get(phase, zone)
+        .catch((error: unknown) => {
+          if (!(error instanceof Cloudflare.NotFoundError)) throw error;
+        });
+      const existing = entry?.rules.find((rule) => rule.ref === ref);
+      const fingerprint = JSON.stringify(certificate.fingerprint_sha256!);
+
+      const rule = {
+        ref,
+        description: `cf-fs client certificates for ${hostname}`,
+        action: "block" as const,
+        enabled: true,
+        expression: existing
+          ? existing.expression.replace("}", ` ${fingerprint}}`)
+          : `(http.host eq ${JSON.stringify(hostname)} and (` +
+            "not cf.tls_client_auth.cert_verified or cf.tls_client_auth.cert_revoked or " +
+            `not cf.tls_client_auth.cert_fingerprint_sha256 in {${fingerprint}}))`,
+      };
+      if (!entry) {
+        await rulesets.create({
+          ...zone,
+          phase,
+          kind: "zone",
+          name: "Custom rules",
+          rules: [rule],
+        });
+      } else if (existing) {
+        await rulesets.rules.edit(existing.id, {
+          ...zone,
+          ...rule,
+          ruleset_id: entry.id,
+        });
+      } else {
+        await rulesets.rules.create(entry.id, {
+          ...zone,
+          ...rule,
+          position: { before: "" },
+        });
+      }
+
+      const { hostnameAssociations } = cloudflare.certificateAuthorities;
+      const hostnames = (await hostnameAssociations.get(zone)).hostnames ?? [];
+      if (!hostnames.includes(hostname))
+        await hostnameAssociations.update({
+          ...zone,
+          hostnames: [...hostnames, hostname],
+        });
+      await writeFile(
+        output,
+        Buffer.from(forge.asn1.toDer(bundle).getBytes(), "latin1"),
+        { flag: "wx", mode: 0o600 },
+      );
+    } catch (error) {
+      await issuer.delete(certificateId, zone).catch((revokeError: unknown) => {
+        throw new AggregateError(
+          [error, revokeError],
+          `Could not finish issuing or revoke certificate ${certificateId}.`,
+        );
+      });
+      throw error;
+    }
+    console.log(`https://${hostname}\t${output}\t${certificateId}`);
   });
 
 program
