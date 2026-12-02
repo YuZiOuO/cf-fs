@@ -39,7 +39,7 @@ const auth = createCliAuth({
   },
   callbackPort: 8977,
   scope:
-    "workers-scripts.admin workers-r2.write ssl-and-certificates.write zone-waf.write offline_access",
+    "workers-scripts.admin workers-r2.write ssl-and-certificates.write offline_access",
   storage: fileStorage({ dir: credentialsDir }).withLock(
     fileLock({ lockPath: join(credentialsDir, "credentials.lock") }),
   ),

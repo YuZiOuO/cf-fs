@@ -9,12 +9,6 @@ type Context = {
   account: { account_id: string };
 };
 
-const phase = "http_request_firewall_custom";
-const hash = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
-const certificateCommonName = (hostname: string) =>
-  `cf-fs-host-${hash(hostname).slice(0, 24)}-client`;
-
 async function findZone(
   command: Command,
   { cloudflare, account }: Context,
@@ -60,7 +54,6 @@ export const domains = {
           ? { zone_id: bound.zone_id }
           : await findZone(domain, { cloudflare, account }, hostname);
         const {
-          rulesets,
           certificateAuthorities: { hostnameAssociations },
         } = cloudflare;
         const hostnames =
@@ -70,45 +63,6 @@ export const domains = {
             ...zone,
             hostnames: [...hostnames, hostname],
           });
-
-        const ref = `cf-fs-mtls-${hash(hostname).slice(0, 32)}`;
-        const entry = await rulesets.phases
-          .get(phase, zone)
-          .catch((error: unknown) => {
-            if (!(error instanceof Cloudflare.NotFoundError)) throw error;
-          });
-        const existing = entry?.rules.find((rule) => rule.ref === ref);
-        const rule = {
-          ref,
-          description: `cf-fs client certificates for ${hostname}`,
-          action: "block" as const,
-          enabled: true,
-          expression:
-            `(http.host eq ${JSON.stringify(hostname)} and (` +
-            "not cf.tls_client_auth.cert_verified or cf.tls_client_auth.cert_revoked or " +
-            `cf.tls_client_auth.cert_subject_dn_rfc2253 ne "CN=${certificateCommonName(hostname)}"))`,
-        };
-        if (!entry) {
-          await rulesets.create({
-            ...zone,
-            phase,
-            kind: "zone",
-            name: "Custom rules",
-            rules: [rule],
-          });
-        } else if (!existing) {
-          await rulesets.rules.create(entry.id, {
-            ...zone,
-            ...rule,
-            position: { before: "" },
-          });
-        } else if (existing.expression !== rule.expression) {
-          await rulesets.rules.edit(existing.id, {
-            ...zone,
-            ...rule,
-            ruleset_id: entry.id,
-          });
-        }
 
         if (bound?.service !== service) {
           // Cloudflare requires this flag when replacing a Worker binding.
@@ -155,7 +109,10 @@ export const domains = {
         const csr = forge.pki.createCertificationRequest();
         csr.publicKey = publicKey;
         csr.setSubject([
-          { shortName: "CN", value: certificateCommonName(hostname) },
+          {
+            shortName: "CN",
+            value: `cf-fs-host-${createHash("sha256").update(hostname).digest("hex").slice(0, 24)}-client`,
+          },
         ]);
         csr.sign(privateKey, forge.md.sha256.create());
         const certificate = await issuer.create({
@@ -188,9 +145,7 @@ export const domains = {
             });
           throw error;
         }
-        console.log(
-          `URL\tPFX\tCERT_ID\nhttps://${hostname}\t${output}\t${certificateId}`,
-        );
+        console.log(`PFX\tCERT_ID\n${output}\t${certificateId}`);
       });
 
     domain
@@ -200,7 +155,7 @@ export const domains = {
         const hostname = requestedHostname.toLowerCase();
         const { cloudflare, account } = context();
         const zone = await findZone(domain, { cloudflare, account }, hostname);
-        const commonName = certificateCommonName(hostname);
+        const commonName = `cf-fs-host-${createHash("sha256").update(hostname).digest("hex").slice(0, 24)}-client`;
         console.log("CERT_ID\tEXPIRES_ON");
         for await (const certificate of cloudflare.clientCertificates.list({
           ...zone,
@@ -238,7 +193,10 @@ export const domains = {
             `No active certificate "${certificateId}" for ${hostname}.`,
           );
 
-        if (certificate.common_name !== certificateCommonName(hostname))
+        if (
+          certificate.common_name !==
+          `cf-fs-host-${createHash("sha256").update(hostname).digest("hex").slice(0, 24)}-client`
+        )
           domain.error(
             `Certificate "${certificateId}" does not belong to ${hostname}.`,
           );
