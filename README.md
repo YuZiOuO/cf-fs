@@ -18,10 +18,9 @@ Install Bun first. The examples below use `bunx`.
 ```bash
 bunx cf-fs login # Sign in to Cloudflare
 bunx cf-fs deploy <tag> <username> <password> # Deploy a new instance
-bunx cf-fs list # List instances and their URLs
+bunx cf-fs list # List instance details
 bunx cf-fs destroy <tag> # Delete an instance
 bunx cf-fs logout # Sign out
-bunx cf-fs sign <tag> <hostname> # Issue a client certificate for a bound custom domain
 ```
 
 Use a unique tag for each instance. The username and password you set during
@@ -43,6 +42,16 @@ Each backend needs only a few atomic primitives.
 
 Planned work includes more CLI and control-plane features and support for
 mounting multiple backends in one filesystem.
+
+## Custom domains and client certificates
+
+```bash
+bunx cf-fs domain attach <hostname> <tag> # Attach a custom domain
+bunx cf-fs domain detach <hostname> # Detach a custom domain
+bunx cf-fs domain sign <hostname> <cert-tag> # Issue a client certificate
+bunx cf-fs domain unsign <hostname> <cert-tag> # Revoke a client certificate
+bunx cf-fs domain certs <hostname> # List active client certificates
+```
 
 ## Local development
 

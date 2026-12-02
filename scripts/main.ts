@@ -4,12 +4,12 @@ import Cloudflare from "cloudflare";
 import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { CliAuthError, createCliAuth, fileLock, fileStorage } from "cli-auth";
 import { Command } from "commander";
-import forge from "node-forge";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { registerDomainCommands } from "./domains";
 
 declare const Bun: { JSONC: { parse(text: string): unknown } };
 
@@ -44,6 +44,8 @@ const auth = createCliAuth({
     fileLock({ lockPath: join(credentialsDir, "credentials.lock") }),
   ),
 });
+
+program.commandsGroup("Account:");
 
 program
   .command("login")
@@ -95,26 +97,42 @@ program.hook("preAction", async (_program, command) => {
     await connect(command);
 });
 
+program.commandsGroup("Instances:");
+
 program
   .command("list")
-  .description("List managed instance tags and Worker URLs")
+  .description("List managed instances and their URLs and custom domains")
   .action(async () => {
-    const { scripts } = cloudflare.workers;
-    let subdomain: string | undefined;
-    for await (const { id, tags } of scripts.list({
+    const { scripts, subdomains, domains } = cloudflare.workers;
+    const { result } = await scripts.list({
       ...account,
       tags: `${marker}:yes`,
-    })) {
+    });
+    const instances = result.flatMap(({ id, tags }) => {
       const tag = tags
         ?.find((tag) => tag.startsWith(tagPrefix))
         ?.slice(tagPrefix.length);
-      if (tag && id === workerName(tag)) {
-        subdomain ??= (await cloudflare.workers.subdomains.get(account))
-          .subdomain;
-        console.log(`${tag}\thttps://${id}.${subdomain}.workers.dev`);
-      }
+      return tag && id === workerName(tag) ? [{ id, tag }] : [];
+    });
+    if (instances.length === 0) {
+      console.log("No managed instances found.");
+      return;
     }
-    if (subdomain === undefined) console.log("No managed instances found.");
+
+    const [{ subdomain }, { result: bindings }] = await Promise.all([
+      subdomains.get(account),
+      domains.list(account),
+    ]);
+    const domainsByWorker = Map.groupBy(bindings, ({ service }) => service);
+    console.log("TAG\tURL\tCUSTOM_DOMAINS");
+    for (const { id, tag } of instances) {
+      const hostnames = domainsByWorker
+        .get(id)
+        ?.map(({ hostname }) => hostname);
+      console.log(
+        `${tag}\thttps://${id}.${subdomain}.workers.dev\t${hostnames?.join(",") ?? ""}`,
+      );
+    }
   });
 
 program
@@ -174,113 +192,7 @@ program
       { body: form },
     );
     await scripts.subdomain.create(worker, { ...account, enabled: true });
-    console.log(`${tag}\thttps://${worker}.${subdomain}.workers.dev`);
-  });
-
-program
-  .command("sign <tag> <hostname>")
-  .description("Issue a client certificate and save it as a .pfx file")
-  .action(async (tag: string, requestedHostname: string) => {
-    const worker = workerName(tag);
-    const {
-      result: [domain],
-    } = await cloudflare.workers.domains.list({
-      ...account,
-      service: worker,
-      hostname: requestedHostname,
-    });
-    if (!domain)
-      program.error(`Attach "${requestedHostname}" to "${tag}" first.`);
-
-    const issuer = cloudflare.clientCertificates;
-    const { hostname } = domain;
-    const zone = { zone_id: domain.zone_id };
-    const { publicKey, privateKey } = forge.pki.rsa.generateKeyPair(2048);
-    const csr = forge.pki.createCertificationRequest();
-    csr.publicKey = publicKey;
-    csr.setSubject([{ shortName: "CN", value: worker }]);
-    csr.sign(privateKey, forge.md.sha256.create());
-    const certificate = await issuer.create({
-      ...zone,
-      csr: forge.pki.certificationRequestToPem(csr),
-      validity_days: 365,
-    });
-    const certificateId = certificate.id!;
-    const output = `${worker}-${certificateId}.pfx`;
-    try {
-      const bundle = forge.pkcs12.toPkcs12Asn1(
-        privateKey,
-        forge.pki.certificateFromPem(certificate.certificate!),
-        "",
-        { friendlyName: hostname, algorithm: "3des" },
-      );
-
-      const { rulesets } = cloudflare;
-      const phase = "http_request_firewall_custom";
-      const ref = `cf-fs-mtls-${createHash("sha256").update(hostname).digest("hex").slice(0, 32)}`;
-      const entry = await rulesets.phases
-        .get(phase, zone)
-        .catch((error: unknown) => {
-          if (!(error instanceof Cloudflare.NotFoundError)) throw error;
-        });
-      const existing = entry?.rules.find((rule) => rule.ref === ref);
-      const fingerprint = JSON.stringify(certificate.fingerprint_sha256!);
-
-      const rule = {
-        ref,
-        description: `cf-fs client certificates for ${hostname}`,
-        action: "block" as const,
-        enabled: true,
-        expression: existing
-          ? existing.expression.replace("}", ` ${fingerprint}}`)
-          : `(http.host eq ${JSON.stringify(hostname)} and (` +
-            "not cf.tls_client_auth.cert_verified or cf.tls_client_auth.cert_revoked or " +
-            `not cf.tls_client_auth.cert_fingerprint_sha256 in {${fingerprint}}))`,
-      };
-      if (!entry) {
-        await rulesets.create({
-          ...zone,
-          phase,
-          kind: "zone",
-          name: "Custom rules",
-          rules: [rule],
-        });
-      } else if (existing) {
-        await rulesets.rules.edit(existing.id, {
-          ...zone,
-          ...rule,
-          ruleset_id: entry.id,
-        });
-      } else {
-        await rulesets.rules.create(entry.id, {
-          ...zone,
-          ...rule,
-          position: { before: "" },
-        });
-      }
-
-      const { hostnameAssociations } = cloudflare.certificateAuthorities;
-      const hostnames = (await hostnameAssociations.get(zone)).hostnames ?? [];
-      if (!hostnames.includes(hostname))
-        await hostnameAssociations.update({
-          ...zone,
-          hostnames: [...hostnames, hostname],
-        });
-      await writeFile(
-        output,
-        Buffer.from(forge.asn1.toDer(bundle).getBytes(), "latin1"),
-        { flag: "wx", mode: 0o600 },
-      );
-    } catch (error) {
-      await issuer.delete(certificateId, zone).catch((revokeError: unknown) => {
-        throw new AggregateError(
-          [error, revokeError],
-          `Could not finish issuing or revoke certificate ${certificateId}.`,
-        );
-      });
-      throw error;
-    }
-    console.log(`https://${hostname}\t${output}\t${certificateId}`);
+    console.log(`TAG\tURL\n${tag}\thttps://${worker}.${subdomain}.workers.dev`);
   });
 
 program
@@ -332,5 +244,8 @@ program
     await buckets.delete(bucket, account);
     console.log(`Destroyed ${tag}`);
   });
+
+program.commandsGroup("Domains:");
+registerDomainCommands(program, () => ({ cloudflare, account }), workerName);
 
 await program.parseAsync();

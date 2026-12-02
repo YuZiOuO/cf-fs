@@ -20,7 +20,7 @@
     "wrangler.jsonc"
   ],
   "bin": {
-    "cf-fs": "scripts/deploy.ts"
+    "cf-fs": "scripts/main.ts"
   },
   "scripts": {
     "dev": "wrangler dev",
