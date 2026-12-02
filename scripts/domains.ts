@@ -8,22 +8,18 @@ type Context = {
   cloudflare: Cloudflare;
   account: { account_id: string };
 };
-type Zone = { zone_id: string };
 
 const phase = "http_request_firewall_custom";
-const certificatePrefix = "cf-fs-host-";
-const certificateHashLength = 24;
-const subjectField = "cf.tls_client_auth.cert_subject_dn_rfc2253";
-const legacyFingerprintSet =
-  /cf\.tls_client_auth\.cert_fingerprint_sha256 in (\{[^}]+\})/;
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
+const certificateCommonName = (hostname: string) =>
+  `cf-fs-host-${hash(hostname).slice(0, 24)}-client`;
 
 async function findZone(
   command: Command,
   { cloudflare, account }: Context,
   hostname: string,
-): Promise<Zone> {
+) {
   let match;
   for await (const zone of cloudflare.zones.list({
     account: { id: account.account_id },
@@ -37,20 +33,6 @@ async function findZone(
   }
   if (!match) command.error(`No active Cloudflare zone for ${hostname}.`);
   return { zone_id: match.id };
-}
-
-async function findRule(cloudflare: Cloudflare, zone: Zone, hostname: string) {
-  const ref = `cf-fs-mtls-${hash(hostname).slice(0, 32)}`;
-  const entry = await cloudflare.rulesets.phases
-    .get(phase, zone)
-    .catch((error: unknown) => {
-      if (!(error instanceof Cloudflare.NotFoundError)) throw error;
-    });
-  return {
-    ref,
-    entry,
-    existing: entry?.rules.find((rule) => rule.ref === ref),
-  };
 }
 
 export function registerDomainCommands(
@@ -91,17 +73,13 @@ export function registerDomainCommands(
           hostnames: [...hostnames, hostname],
         });
 
-      const { ref, entry, existing } = await findRule(
-        cloudflare,
-        zone,
-        hostname,
-      );
-      const legacy = existing?.expression.match(legacyFingerprintSet)?.[1];
-      const prefix = `${certificatePrefix}${hash(hostname).slice(0, certificateHashLength)}-`;
-      const rejectedSubject = `not starts_with(${subjectField}, "CN=${prefix}")`;
-      const unauthorized = legacy
-        ? `(${rejectedSubject} and not cf.tls_client_auth.cert_fingerprint_sha256 in ${legacy})`
-        : rejectedSubject;
+      const ref = `cf-fs-mtls-${hash(hostname).slice(0, 32)}`;
+      const entry = await rulesets.phases
+        .get(phase, zone)
+        .catch((error: unknown) => {
+          if (!(error instanceof Cloudflare.NotFoundError)) throw error;
+        });
+      const existing = entry?.rules.find((rule) => rule.ref === ref);
       const rule = {
         ref,
         description: `cf-fs client certificates for ${hostname}`,
@@ -110,7 +88,7 @@ export function registerDomainCommands(
         expression:
           `(http.host eq ${JSON.stringify(hostname)} and (` +
           "not cf.tls_client_auth.cert_verified or cf.tls_client_auth.cert_revoked or " +
-          `${unauthorized}))`,
+          `cf.tls_client_auth.cert_subject_dn_rfc2253 ne "CN=${certificateCommonName(hostname)}"))`,
       };
       if (!entry) {
         await rulesets.create({
@@ -173,18 +151,14 @@ export function registerDomainCommands(
       const hostname = requestedHostname.toLowerCase();
       const { cloudflare, account } = context();
       const zone = await findZone(domain, { cloudflare, account }, hostname);
-      const { existing } = await findRule(cloudflare, zone, hostname);
-      const prefix = `${certificatePrefix}${hash(hostname).slice(0, certificateHashLength)}-`;
-      if (!existing?.expression.includes(`"CN=${prefix}"`))
-        program.error(
-          `Run \`cf-fs domain attach ${hostname} <tag>\` to configure certificate access first.`,
-        );
       const issuer = cloudflare.clientCertificates;
 
       const { publicKey, privateKey } = forge.pki.rsa.generateKeyPair(2048);
       const csr = forge.pki.createCertificationRequest();
       csr.publicKey = publicKey;
-      csr.setSubject([{ shortName: "CN", value: `${prefix}client` }]);
+      csr.setSubject([
+        { shortName: "CN", value: certificateCommonName(hostname) },
+      ]);
       csr.sign(privateKey, forge.md.sha256.create());
       const certificate = await issuer.create({
         ...zone,
@@ -228,21 +202,15 @@ export function registerDomainCommands(
       const hostname = requestedHostname.toLowerCase();
       const { cloudflare, account } = context();
       const zone = await findZone(domain, { cloudflare, account }, hostname);
-      const { existing } = await findRule(cloudflare, zone, hostname);
-      const legacy = existing?.expression.match(legacyFingerprintSet)?.[1];
-      const prefix = `${certificatePrefix}${hash(hostname).slice(0, certificateHashLength)}-`;
+      const commonName = certificateCommonName(hostname);
       console.log("CERT_ID\tEXPIRES_ON");
       for await (const certificate of cloudflare.clientCertificates.list({
         ...zone,
         status: "active",
       })) {
         if (Date.parse(certificate.expires_on!) <= Date.now()) continue;
-        const { id, common_name, fingerprint_sha256, expires_on } = certificate;
-        if (
-          common_name?.startsWith(prefix) ||
-          legacy?.includes(JSON.stringify(fingerprint_sha256))
-        )
-          console.log(`${id}\t${expires_on}`);
+        if (certificate.common_name === commonName)
+          console.log(`${certificate.id}\t${certificate.expires_on}`);
       }
     });
 
@@ -272,15 +240,10 @@ export function registerDomainCommands(
           `No active certificate "${certificateId}" for ${hostname}.`,
         );
 
-      const prefix = `${certificatePrefix}${hash(hostname).slice(0, certificateHashLength)}-`;
-      if (!certificate.common_name?.startsWith(prefix)) {
-        const { existing } = await findRule(cloudflare, zone, hostname);
-        const legacy = existing?.expression.match(legacyFingerprintSet)?.[1];
-        if (!legacy?.includes(JSON.stringify(certificate.fingerprint_sha256)))
-          program.error(
-            `Certificate "${certificateId}" does not belong to ${hostname}.`,
-          );
-      }
+      if (certificate.common_name !== certificateCommonName(hostname))
+        program.error(
+          `Certificate "${certificateId}" does not belong to ${hostname}.`,
+        );
       await issuer.delete(certificateId, zone);
       console.log(`Revoked certificate "${certificateId}" for ${hostname}`);
     });
