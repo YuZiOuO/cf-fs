@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { join } from "node:path/posix";
 import { Hono } from "hono";
-import { html } from "hono/html";
+import { html as escapedHtml } from "hono/html";
 import { createFileSystem, NotFoundError } from "../fs";
 import { decodePath, toHref } from "../path";
 
@@ -52,14 +52,11 @@ browser.get("*", async (c, next) => {
   const title = path === "/" ? "/" : `${path}/`;
   return c.html(
     [
-      html`<html></html> `,
-      html`<head>
-        <title>Index of ${title}</title>
-      </head> `,
-      html`<body></body> `,
-      html`<h1>Index of ${title}</h1>`,
-      html`<hr />
-        <pre><a href="../">../</a> `,
+      escapedHtml`<html>\r\n`,
+      escapedHtml`<head><title>Index of ${title}</title></head>\r\n`,
+      escapedHtml`<body>\r\n`,
+      escapedHtml`<h1>Index of ${title}</h1>`,
+      escapedHtml`<hr><pre><a href="../">../</a>\r\n`,
       ...entries.map((entry) => {
         const characters = Array.from(entry.name);
         const truncated = characters.length > NAME_WIDTH;
@@ -77,15 +74,13 @@ browser.get("*", async (c, next) => {
           .toUTCString()
           .slice(5)
           .split(" ");
-        return html`<a href="${href}">${shown}</a>${" ".repeat(
-            truncated ? 0 : NAME_WIDTH - characters.length - slash.length,
-          )}
-          ${day}-${month}-${year} ${clock.slice(0, 5)}
-          ${(entry.directory ? "-" : String(entry.size)).padStart(19)} `;
+        return escapedHtml`<a href="${href}">${shown}</a>${" ".repeat(
+          truncated ? 0 : NAME_WIDTH - characters.length - slash.length,
+        )} ${day}-${month}-${year} ${clock.slice(0, 5)} ${(entry.directory ? "-" : String(entry.size)).padStart(19)}\r\n`;
       }),
-      html`</pre><hr>`,
-      html`</body>\r\n`,
-      html`</html>\r\n`,
+      escapedHtml`</pre><hr>`,
+      escapedHtml`</body>\r\n`,
+      escapedHtml`</html>\r\n`,
     ].join(""),
   );
 });
