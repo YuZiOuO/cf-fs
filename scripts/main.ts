@@ -37,7 +37,6 @@ const auth = createCliAuth({
       revocationEndpoint: "https://dash.cloudflare.com/oauth2/revoke",
     },
   },
-  callbackPort: 8977,
   scope:
     "workers-scripts.admin workers-r2.write ssl-and-certificates.write offline_access",
   storage: fileStorage({ dir: credentialsDir }).withLock(
