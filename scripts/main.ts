@@ -137,15 +137,14 @@ program
 
 program
   .command("deploy <tag> <username> <password>")
-  .description("Deploy a new instance")
+  .description("Create or update an instance with the current CLI version")
   .action(async (tag: string, username: string, password: string) => {
     const { scripts } = cloudflare.workers;
     const { buckets } = cloudflare.r2;
     const worker = workerName(tag);
     const bucket = `${worker}-data`;
     const { result } = await scripts.list(account);
-    if (result.some(({ id }) => id === worker))
-      program.error(`Instance "${tag}" already exists.`);
+    const exists = result.some(({ id }) => id === worker);
 
     const cwd = join(import.meta.dirname, "..");
     const { durable_objects, ...config } = Bun.JSONC.parse(
@@ -186,7 +185,7 @@ program
       } satisfies ScriptUpdateParams.Metadata),
     );
     const { subdomain } = await cloudflare.workers.subdomains.get(account);
-    await buckets.create({ ...account, name: bucket });
+    if (!exists) await buckets.create({ ...account, name: bucket });
     await cloudflare.put(
       `/accounts/${account.account_id}/workers/scripts/${worker}`,
       { body: form },
