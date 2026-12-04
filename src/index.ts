@@ -1,8 +1,9 @@
 import { basicAuth } from "hono/basic-auth";
 import { Hono, type Context } from "hono";
 import { createHash } from "node:crypto";
-import webdav from "./webdav";
-import browser from "./browser";
+import webdav from "./apps/webdav";
+import browser from "./apps/browser";
+import upload from "./apps/upload";
 
 const app = new Hono<{ Bindings: CloudflareBindings }>();
 app.use("*", (c: Context<{ Bindings: CloudflareBindings }, string>, next) => {
@@ -21,7 +22,7 @@ app.use("*", (c: Context<{ Bindings: CloudflareBindings }, string>, next) => {
     next,
   );
 });
-app.route("/", browser).route("/", webdav);
+app.route("/__cf_fs/uploads", upload).route("/", browser).route("/", webdav);
 
 export { R2SuperBlockState as FileSystemState } from "./fs/r2-superblock";
 export { LockServiceState } from "./fs/vfs";

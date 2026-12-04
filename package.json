@@ -29,6 +29,8 @@
     "test": "bash test/litmus.sh"
   },
   "dependencies": {
+    "@remix-run/lazy-file": "^5.0.9",
+    "@remix-run/response": "^1.0.4",
     "cli-auth": "0.1.0-beta.0",
     "cloudflare": "^7.3.0",
     "commander": "^15.1.0",
