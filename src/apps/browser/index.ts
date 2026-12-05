@@ -41,11 +41,13 @@ browser.get("*", async (c, next) => {
       {
         byteLength: stat.size,
         stream(start = 0, end = stat.size) {
-          const { readable, writable } = new IdentityTransformStream();
-          void fs.userOperations
-            .read(path, { offset: start, length: end - start })
-            .then((body) => body.pipeTo(writable))
-            .catch((error) => writable.abort(error));
+          const { readable, writable } = new FixedLengthStream(end - start);
+          c.executionCtx.waitUntil(
+            fs.userOperations
+              .read(path, { offset: start, length: end - start })
+              .then((body) => body.pipeTo(writable))
+              .catch((error) => writable.abort(error).catch(() => {})),
+          );
           return readable as ReadableStream<Uint8Array<ArrayBuffer>>;
         },
       },
@@ -55,7 +57,11 @@ browser.get("*", async (c, next) => {
         lastModified: stat.modifiedTime,
       },
     );
-    return createFileResponse(file, c.req.raw, { acceptRanges: true });
+    return createFileResponse(file, c.req.raw, {
+      acceptRanges: true,
+      etag: "strong",
+      digest: () => Promise.resolve(`${stat.size}-${stat.modifiedTime}`),
+    });
   }
 
   if (path !== "/" && !requestUrl.pathname.endsWith("/"))
