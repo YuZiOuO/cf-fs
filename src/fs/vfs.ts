@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { constants } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { Permission } from "unix-permissions";
 import type {
@@ -132,17 +133,20 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       path: Dentry,
       data: ReadableStream<Uint8Array>,
       size: number,
-      mode: "w" | "a" = "w",
+      offset = 0,
+      flags = 0,
     ): Promise<void> => {
+      const truncate = Boolean(flags & constants.O_TRUNC);
+      const direct = Boolean(flags & constants.O_DIRECT) && !truncate;
       const sb = this.superBlock();
-      const { inode, version, lockToken } = await CASSpin(async () => {
+      const { inode, lockToken } = await CASSpin(async () => {
         const entry = await this.resolveParent(path);
         const existing = entry.parent.namespaceOperations.lookup(entry.name);
         const index =
           existing ?? (await sb.createInode("file", "rw-r--r--")).inode.index;
-        const lockToken = await this.lock(index);
+        const lockToken = direct ? undefined : await this.lock(index);
         try {
-          const { inode, version } = await sb.getInode(index);
+          const { inode } = await sb.getInode(index);
           if (inode.kind !== "file") throw new IsDirectoryError(path);
 
           if (existing === null) {
@@ -156,44 +160,43 @@ export class VirtualFileSystem implements IVirtualFileSystem {
               exchange: [entry.parent],
             });
           }
-          return { inode, version, lockToken };
+          return { inode, lockToken };
         } catch (err) {
-          await this.unlock(lockToken);
+          if (lockToken) await this.unlock(lockToken);
           throw err;
         }
       });
 
       try {
-        const written = await inode.fileOperations.splice(data, size, mode);
-        if (mode === "a" && written === 0) return;
-        const attrs = {
-          size: mode === "a" ? inode.size + written : written,
-          modifiedTime: Date.now(),
-        };
-        try {
+        const written = await inode.fileOperations.splice(
+          data,
+          size,
+          offset,
+          flags,
+        );
+        await CASSpin(async () => {
+          const fresh = await sb.getInode(inode.index);
           await sb.compareExchangeInode({
-            compare: [[inode.index, version]],
-            exchange: [Object.assign(inode, attrs)],
+            compare: [[inode.index, fresh.version]],
+            exchange: [
+              Object.assign(fresh.inode, {
+                size: truncate
+                  ? written
+                  : Math.max(fresh.inode.size, offset + written),
+                modifiedTime: Date.now(),
+              }),
+            ],
           });
-        } catch (err) {
-          if (!(err instanceof ConflictError)) throw err;
-          await CASSpin(async () => {
-            const fresh = await sb.getInode(inode.index);
-            await sb.compareExchangeInode({
-              compare: [[inode.index, fresh.version]],
-              exchange: [Object.assign(fresh.inode, attrs)],
-            });
-          });
-        }
+        });
       } finally {
-        await this.unlock(lockToken);
+        if (lockToken) await this.unlock(lockToken);
       }
     },
 
-    read: async (path: Dentry, range?: { offset: number; length: number }) => {
+    read: async (path: Dentry, offset?: number, length?: number) => {
       const { inode } = (await this.resolve(path)).at(-1)!;
       if (inode.kind !== "file") throw new IsDirectoryError(path);
-      return inode.fileOperations.read(range);
+      return inode.fileOperations.read(offset, length);
     },
 
     mkdir: async (path: Dentry): Promise<void> => {

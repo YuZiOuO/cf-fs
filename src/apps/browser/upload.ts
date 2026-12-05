@@ -14,8 +14,8 @@ const input = document.querySelector("input[type=file]");
 const button = document.querySelector("#upload button");
 const progress = document.querySelector("#upload output");
 const uploads = hc<UploadAppType>("/__cf_fs/uploads");
-const partSize = 32 * 1024 * 1024;
-const concurrency = 2;
+const partSize = 16 * 1024 * 1024;
+const concurrency = 6;
 let controller: AbortController | null = null;
 
 form.addEventListener("submit", (event) => {
@@ -40,7 +40,7 @@ form.addEventListener("submit", (event) => {
         }
 
         const created = await uploads.index.$post(
-          { json: { path } },
+          { json: { path, partSize } },
           { init: { signal } },
         );
         if (!created.ok)
