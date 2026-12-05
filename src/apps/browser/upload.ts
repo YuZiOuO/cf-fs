@@ -6,8 +6,16 @@ declare const document: {
   querySelector(selector: "input[type=file]"): { files: Iterable<File> };
   querySelector(selector: "#upload button"): { textContent: string };
   querySelector(selector: "#upload output"): { textContent: string };
+  querySelector(selector: "pre"): { replaceWith(node: unknown): void } | null;
 };
 declare const location: { pathname: string; reload(): void };
+declare class DOMParser {
+  parseFromString(
+    string: string,
+    type: "text/html",
+  ): { querySelector(selector: "pre"): unknown };
+}
+declare function addEventListener(type: "pagehide", listener: () => void): void;
 
 const form = document.querySelector("#upload");
 const input = document.querySelector("input[type=file]");
@@ -17,6 +25,17 @@ const uploads = hc<UploadAppType>("/__cf_fs/uploads");
 const partSize = 16 * 1024 * 1024;
 const concurrency = 6;
 let controller: AbortController | null = null;
+let activeId: string | null = null;
+
+addEventListener("pagehide", () => {
+  if (activeId)
+    void uploads[":id"]
+      .$delete(
+        { param: { id: activeId } },
+        { init: { keepalive: true } as RequestInit },
+      )
+      .catch(() => {});
+});
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
@@ -36,52 +55,63 @@ form.addEventListener("submit", (event) => {
           if (!res.ok)
             throw new Error(`HTTP ${res.status}: ${await res.text()}`);
           progress.textContent = `${file.name}: 100%`;
-          continue;
-        }
-
-        const created = await uploads.index.$post(
-          { json: { path, partSize } },
-          { init: { signal } },
-        );
-        if (!created.ok)
-          throw new Error(`HTTP ${created.status}: ${await created.text()}`);
-        const { id } = await created.json();
-        try {
-          let next = 0;
-          let uploaded = 0;
-          const partCount = Math.ceil(file.size / partSize);
-          await Promise.all(
-            Array.from(
-              { length: Math.min(concurrency, partCount) },
-              async () => {
-                while (next < partCount) {
-                  const partNumber = ++next;
-                  const part = file.slice(
-                    (partNumber - 1) * partSize,
-                    partNumber * partSize,
-                  );
-                  const res = await uploads[":id"].parts[":partNumber"].$put(
-                    { param: { id, partNumber: String(partNumber) } },
-                    { init: { body: part, signal } },
-                  );
-                  if (!res.ok)
-                    throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-                  uploaded += part.size;
-                  if (!signal.aborted)
-                    progress.textContent = `${file.name}: ${Math.floor((uploaded / file.size) * 100)}%`;
-                }
-              },
-            ),
-          );
-          const done = await uploads[":id"].complete.$post(
-            { param: { id } },
+        } else {
+          const created = await uploads.index.$post(
+            { json: { path, partSize } },
             { init: { signal } },
           );
-          if (!done.ok)
-            throw new Error(`HTTP ${done.status}: ${await done.text()}`);
-        } catch (error) {
-          await uploads[":id"].$delete({ param: { id } }).catch(() => {});
-          throw error;
+          if (!created.ok)
+            throw new Error(`HTTP ${created.status}: ${await created.text()}`);
+          const { id } = await created.json();
+          activeId = id;
+          try {
+            let next = 0;
+            let uploaded = 0;
+            const partCount = Math.ceil(file.size / partSize);
+            await Promise.all(
+              Array.from(
+                { length: Math.min(concurrency, partCount) },
+                async () => {
+                  while (next < partCount) {
+                    const partNumber = ++next;
+                    const part = file.slice(
+                      (partNumber - 1) * partSize,
+                      partNumber * partSize,
+                    );
+                    const res = await uploads[":id"].parts[":partNumber"].$put(
+                      { param: { id, partNumber: String(partNumber) } },
+                      { init: { body: part, signal } },
+                    );
+                    if (!res.ok)
+                      throw new Error(
+                        `HTTP ${res.status}: ${await res.text()}`,
+                      );
+                    uploaded += part.size;
+                    if (!signal.aborted)
+                      progress.textContent = `${file.name}: ${Math.floor((uploaded / file.size) * 100)}%`;
+                  }
+                },
+              ),
+            );
+            const done = await uploads[":id"].complete.$post(
+              { param: { id } },
+              { init: { signal } },
+            );
+            if (!done.ok)
+              throw new Error(`HTTP ${done.status}: ${await done.text()}`);
+          } catch (error) {
+            await uploads[":id"].$delete({ param: { id } }).catch(() => {});
+            throw error;
+          } finally {
+            activeId = null;
+          }
+        }
+        const listing = await fetch(location.pathname, { signal });
+        if (listing.ok) {
+          const next = new DOMParser()
+            .parseFromString(await listing.text(), "text/html")
+            .querySelector("pre");
+          if (next) document.querySelector("pre")?.replaceWith(next);
         }
       }
       location.reload();

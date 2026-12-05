@@ -185,6 +185,19 @@ program
     );
     const { subdomain } = await cloudflare.workers.subdomains.get(account);
     if (!exists) await buckets.create({ ...account, name: bucket });
+    await buckets.lifecycle.update(bucket, {
+      ...account,
+      rules: [
+        {
+          id: "abort-incomplete-multipart",
+          enabled: true,
+          conditions: { prefix: "" },
+          abortMultipartUploadsTransition: {
+            condition: { type: "Age", maxAge: 24 * 60 * 60 },
+          },
+        },
+      ],
+    });
     await cloudflare.put(
       `/accounts/${account.account_id}/workers/scripts/${worker}`,
       { body: form },
