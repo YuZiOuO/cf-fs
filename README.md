@@ -12,6 +12,9 @@ with a WebDAV client or manage them through the built-in web interface.
 - **Pluggable storage** — Add a backend by implementing a handful of atomic operations.
 - **One-command deployment** — Use the CLI to deploy a ready-to-use drive on Cloudflare's free tier with the included R2 and Durable Objects backend.
 
+> [!NOTE]
+> **Live Demo**: [https://cf-fs.p1xel.ink](https://cf-fs.p1xel.ink) (Username: `public`, Password: `public`)
+
 ## Quick start
 
 Install Bun first. The examples below use `bunx`.
