@@ -16,6 +16,7 @@ jobs:
         with:
           bun-version: canary
       - run: bun install --frozen-lockfile
+      - run: bun run build
       - parallel:
           - run: bun fmt --check
           - run: bun lint

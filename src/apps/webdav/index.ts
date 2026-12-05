@@ -2,7 +2,7 @@ import { httpServerHandler } from "cloudflare:node";
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { createServer } from "nephele";
-import { createFileSystem } from "../fs";
+import { createFileSystem } from "../../fs";
 import { VfsAdapter } from "./adapter";
 
 const port = 3000;
