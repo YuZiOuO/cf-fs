@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { constants } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Inode, SuperBlock as ISuperBlock } from "./interface";
 import {
@@ -28,11 +29,12 @@ type InodeRow = {
 
 type MultipartUpload = {
   uploadId: string;
+  partSize: number;
   parts: (R2UploadedPart & { size: number })[];
 };
 
 export class R2SuperBlockState extends DurableObject {
-  private active = new Map<number, () => void>();
+  private active = new Map<number, Map<string, () => void>>();
 
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
@@ -114,101 +116,162 @@ export class R2SuperBlockState extends DurableObject {
       .toArray() as InodeRow[];
   }
 
-  claimMultipart(index: number): boolean {
-    if (this.active.has(index)) return false;
-    this.ctx.waitUntil(
-      new Promise<void>((resolve) => {
-        const timer = setTimeout(() => this.releaseMultipart(index), 60_000);
-        this.active.set(index, () => {
-          clearTimeout(timer);
-          resolve();
-        });
-      }),
-    );
-    return true;
-  }
-
-  releaseMultipart(index: number): void {
-    this.active.get(index)?.();
-    this.active.delete(index);
-  }
-
-  getMultipart(index: number): MultipartUpload | null {
+  private readMultipart(index: number): MultipartUpload | null {
     const [row] = this.ctx.storage.sql
       .exec<{ uploadId: string; parts: string }>(
         `SELECT uploadId, parts FROM multipart_uploads WHERE inode = ?`,
         index,
       )
       .toArray();
-    return row
-      ? {
-          uploadId: row.uploadId,
-          parts: JSON.parse(row.parts) as MultipartUpload["parts"],
-        }
-      : null;
+    if (!row) return null;
+    const stored = JSON.parse(row.parts) as
+      MultipartUpload["parts"] | Pick<MultipartUpload, "partSize" | "parts">;
+    return {
+      uploadId: row.uploadId,
+      partSize: Array.isArray(stored)
+        ? (stored[0]?.size ?? 0)
+        : stored.partSize,
+      parts: Array.isArray(stored) ? stored : stored.parts,
+    };
   }
 
-  setMultipart(index: number, upload: MultipartUpload | null): void {
-    const sql = this.ctx.storage.sql;
-    if (upload === null) {
-      sql.exec(`DELETE FROM multipart_uploads WHERE inode = ?`, index);
-    } else {
-      sql.exec(
-        `INSERT OR REPLACE INTO multipart_uploads (inode, uploadId, parts) VALUES (?, ?, ?)`,
-        index,
-        upload.uploadId,
-        JSON.stringify(upload.parts),
-      );
-    }
-  }
+  async beginMultipart(
+    index: number,
+    { size, offset, reset }: { size: number; offset: number; reset: boolean },
+  ): Promise<{ token: string; upload: MultipartUpload | null }> {
+    const token = crypto.randomUUID();
+    const active = this.active.get(index) ?? new Map<string, () => void>();
+    this.ctx.waitUntil(
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(
+          () => this.endMultipart(index, token),
+          600_000,
+        );
+        active.set(token, () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      }),
+    );
+    this.active.set(index, active);
 
-  async finishMultipart(index: number, claimed = false): Promise<void> {
-    if (!claimed) {
-      if (!this.getMultipart(index)) return;
-      for (
-        let wait = 50;
-        !this.claimMultipart(index);
-        wait = Math.min(wait * 2, 1000)
-      ) {
-        await delay(wait);
-      }
-    }
     try {
-      const upload = this.getMultipart(index);
-      if (!upload) return;
-      const record = this.get(index);
-      if (!record) throw new NotFoundError(`inode ${index}`);
       const key = `content/${index}`;
-      const multipart = this.env.BUCKET.resumeMultipartUpload(
-        key,
-        upload.uploadId,
-      );
-      let size = 0;
-      const confirmed: R2UploadedPart[] = [];
-      for (const part of upload.parts) {
-        if (size + part.size > record.size) break;
-        size += part.size;
-        confirmed.push({ partNumber: part.partNumber, etag: part.etag });
+      let upload = this.readMultipart(index);
+      if (reset && upload) {
+        await this.env.BUCKET.resumeMultipartUpload(key, upload.uploadId)
+          .abort()
+          .catch(() => {});
+        this.ctx.storage.sql.exec(
+          `DELETE FROM multipart_uploads WHERE inode = ?`,
+          index,
+        );
+        upload = null;
       }
-      if (size !== record.size) {
-        throw new InternalError(
-          `multipart ${index} is missing confirmed bytes`,
+      if (size < MIN_MULTIPART_PART_SIZE && offset === 0)
+        return { token, upload: null };
+
+      if (offset === 0) {
+        if (!upload) {
+          const created = await this.env.BUCKET.createMultipartUpload(key);
+          this.ctx.storage.sql.exec(
+            `INSERT OR IGNORE INTO multipart_uploads (inode, uploadId, parts) VALUES (?, ?, ?)`,
+            index,
+            created.uploadId,
+            JSON.stringify({ partSize: size, parts: [] }),
+          );
+          upload = this.readMultipart(index)!;
+          if (upload.uploadId !== created.uploadId)
+            await created.abort().catch(() => {});
+        }
+      } else {
+        for (
+          let wait = 50, deadline = Date.now() + 10_000;
+          !upload;
+          wait = Math.min(wait * 2, 1000)
+        ) {
+          if (Date.now() >= deadline)
+            throw new InternalError(`multipart ${index} was not started`);
+          await delay(wait);
+          upload = this.readMultipart(index);
+        }
+        if (offset % upload.partSize !== 0 || size > upload.partSize)
+          throw new InternalError(`invalid multipart offset ${offset}`);
+      }
+      return { token, upload };
+    } catch (error) {
+      this.endMultipart(index, token);
+      throw error;
+    }
+  }
+
+  endMultipart(
+    index: number,
+    token: string,
+    part?: R2UploadedPart & { size: number },
+  ): void {
+    try {
+      if (part) {
+        const upload = this.readMultipart(index);
+        if (!upload) throw new NotFoundError(`multipart ${index}`);
+        this.ctx.storage.sql.exec(
+          `UPDATE multipart_uploads SET parts = ? WHERE inode = ?`,
+          JSON.stringify({
+            partSize: upload.partSize,
+            parts: [
+              ...upload.parts.filter((p) => p.partNumber !== part.partNumber),
+              part,
+            ],
+          }),
+          index,
         );
       }
-      if (confirmed.length === 0) {
-        await multipart.abort().catch(() => {});
-      } else {
-        try {
-          await multipart.complete(confirmed);
-        } catch (error) {
-          const current = await this.env.BUCKET.head(key);
-          if (current?.size !== size) throw error;
-        }
-      }
-      this.setMultipart(index, null);
     } finally {
-      if (!claimed) this.releaseMultipart(index);
+      const active = this.active.get(index);
+      if (active?.has(token)) {
+        active.get(token)!();
+        active.delete(token);
+        if (active.size === 0) this.active.delete(index);
+      }
     }
+  }
+
+  async finishMultipart(index: number): Promise<void> {
+    const upload = this.readMultipart(index);
+    if (!upload) return;
+    if (this.active.has(index))
+      throw new ConflictError("multipart upload in progress");
+    const record = this.get(index);
+    if (!record) throw new NotFoundError(`inode ${index}`);
+    const key = `content/${index}`;
+    const multipart = this.env.BUCKET.resumeMultipartUpload(
+      key,
+      upload.uploadId,
+    );
+    const parts = [...upload.parts].sort((a, b) => a.partNumber - b.partNumber);
+    const size = parts.reduce((total, part) => total + part.size, 0);
+    if (
+      size !== record.size ||
+      parts.some((part, i) => part.partNumber !== i + 1)
+    ) {
+      throw new InternalError(`multipart ${index} is missing confirmed bytes`);
+    }
+    if (parts.length === 0) {
+      await multipart.abort().catch(() => {});
+    } else {
+      try {
+        await multipart.complete(
+          parts.map(({ partNumber, etag }) => ({ partNumber, etag })),
+        );
+      } catch (error) {
+        const current = await this.env.BUCKET.head(key);
+        if (current?.size !== size) throw error;
+      }
+    }
+    this.ctx.storage.sql.exec(
+      `DELETE FROM multipart_uploads WHERE inode = ?`,
+      index,
+    );
   }
 
   compareExchange(
@@ -242,7 +305,6 @@ export class R2SuperBlockState extends DurableObject {
         );
       }
     });
-    for (const inode of exchange) this.releaseMultipart(inode.idx);
   }
 
   async alarm(): Promise<void> {
@@ -276,7 +338,7 @@ export class R2SuperBlockState extends DurableObject {
 
     if (garbage.length > 0) {
       for (const index of garbage) {
-        const upload = this.getMultipart(index);
+        const upload = this.readMultipart(index);
         if (upload) {
           await this.env.BUCKET.resumeMultipartUpload(
             `content/${index}`,
@@ -421,122 +483,71 @@ export class R2SuperBlock implements ISuperBlock {
         ...base,
         kind: "file",
         fileOperations: {
-          read: async (range) => {
-            await this.state.finishMultipart(record.idx);
-            if (record.size === 0 || (range && range.length <= 0))
-              return new Response().body!;
-            const obj = await this.bucket.get(key, { range });
-            return obj?.body ?? new Response().body!;
+          read: async (offset?: number, length?: number) => {
+            try {
+              await this.state.finishMultipart(record.idx);
+              if (record.size === 0 || (length !== undefined && length <= 0))
+                return new Response().body!;
+              const obj = await this.bucket.get(key, {
+                range:
+                  offset !== undefined
+                    ? { offset, length }
+                    : length !== undefined
+                      ? { length }
+                      : undefined,
+              });
+              return obj?.body ?? new Response().body!;
+            } catch (err) {
+              rethrow(err);
+            }
           },
           splice: async (
             data: ReadableStream<Uint8Array>,
             size: number,
-            mode: "w" | "a",
+            offset = 0,
+            flags = 0,
           ) => {
-            if (!size && mode === "a") return 0;
-            for (
-              let wait = 50;
-              !(await this.state.claimMultipart(record.idx));
-              wait = Math.min(wait * 2, 1000)
-            ) {
-              await delay(wait);
-            }
-            let committed = false;
             try {
-              let upload = await this.state.getMultipart(record.idx);
-              if (upload && mode === "w") {
-                await this.bucket
-                  .resumeMultipartUpload(key, upload.uploadId)
-                  .abort()
-                  .catch(() => {});
-                await this.state.setMultipart(record.idx, null);
-                upload = null;
-              } else if (
-                upload &&
-                (upload.parts.reduce((total, part) => total + part.size, 0) !==
-                  record.size ||
-                  !upload.parts.length ||
-                  upload.parts.at(-1)?.size !== upload.parts[0].size)
-              ) {
-                await this.state.finishMultipart(record.idx, true);
-                upload = null;
-              }
-
-              if (mode === "a" && record.size > 0 && !upload) {
-                const prev = await this.bucket.get(key, {
-                  range: { offset: 0, length: record.size },
-                });
-                if (!prev) throw new InternalError(`missing content ${key}`);
-                const { readable, writable } = new FixedLengthStream(
-                  record.size + size,
-                );
-                const [put] = await Promise.all([
-                  this.bucket.put(key, readable),
-                  prev.body
-                    .pipeTo(writable, { preventClose: true })
-                    .then(() => data.pipeTo(writable)),
-                ]);
-                if (!put) throw new InternalError(`failed to write ${key}`);
-              } else if (!upload && size < MIN_MULTIPART_PART_SIZE) {
-                if (size === 0) {
-                  if (!(await this.bucket.put(key, new Uint8Array())))
-                    throw new InternalError(`failed to write ${key}`);
-                } else {
-                  const { readable, writable } = new FixedLengthStream(size);
-                  const [put] = await Promise.all([
-                    this.bucket.put(key, readable),
-                    data.pipeTo(writable),
-                  ]);
-                  if (!put) throw new InternalError(`failed to write ${key}`);
-                }
-              } else {
-                const parts = [...(upload?.parts ?? [])];
-                const multipart = upload
-                  ? this.bucket.resumeMultipartUpload(key, upload.uploadId)
-                  : await this.bucket.createMultipartUpload(key);
-                if (!upload)
-                  await this.state.setMultipart(record.idx, {
-                    uploadId: multipart.uploadId,
-                    parts,
-                  });
-                const partSize = upload?.parts[0].size ?? size;
-                if (size <= partSize) {
-                  const { readable, writable } = new FixedLengthStream(size);
-                  const [part] = await Promise.all([
-                    multipart.uploadPart(parts.length + 1, readable),
-                    data.pipeTo(writable),
-                  ]);
-                  parts.push({ ...part, size });
-                  await this.state.setMultipart(record.idx, {
-                    uploadId: multipart.uploadId,
-                    parts,
-                  });
-                } else {
-                  const input = new Uint8Array(
-                    await new Response(data).arrayBuffer(),
-                  );
-                  for (
-                    let offset = 0;
-                    offset < input.byteLength;
-                    offset += partSize
-                  ) {
-                    const bytes = input.subarray(offset, offset + partSize);
-                    const part = await multipart.uploadPart(
-                      parts.length + 1,
-                      bytes,
-                    );
-                    parts.push({ ...part, size: bytes.byteLength });
-                    await this.state.setMultipart(record.idx, {
-                      uploadId: multipart.uploadId,
-                      parts,
-                    });
+              const reset =
+                Boolean(flags & constants.O_TRUNC) ||
+                (offset === 0 && size < MIN_MULTIPART_PART_SIZE);
+              const { token, upload } = await this.state.beginMultipart(
+                record.idx,
+                { size, offset, reset },
+              );
+              let part: (R2UploadedPart & { size: number }) | undefined;
+              try {
+                if (!upload) {
+                  if (size === 0) {
+                    if (!(await this.bucket.put(key, new Uint8Array())))
+                      throw new InternalError(`failed to write ${key}`);
+                  } else {
+                    const { readable, writable } = new FixedLengthStream(size);
+                    const [put] = await Promise.all([
+                      this.bucket.put(key, readable),
+                      data.pipeTo(writable),
+                    ]);
+                    if (!put) throw new InternalError(`failed to write ${key}`);
                   }
+                } else {
+                  const partNumber = offset / upload.partSize + 1;
+                  const multipart = this.bucket.resumeMultipartUpload(
+                    key,
+                    upload.uploadId,
+                  );
+                  const { readable, writable } = new FixedLengthStream(size);
+                  const [uploaded] = await Promise.all([
+                    multipart.uploadPart(partNumber, readable),
+                    data.pipeTo(writable),
+                  ]);
+                  part = { ...uploaded, size };
                 }
+                return size;
+              } finally {
+                await this.state.endMultipart(record.idx, token, part);
               }
-              committed = true;
-              return size;
-            } finally {
-              if (!committed) await this.state.releaseMultipart(record.idx);
+            } catch (err) {
+              rethrow(err);
             }
           },
         },

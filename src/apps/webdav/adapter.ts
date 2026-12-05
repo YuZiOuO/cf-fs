@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { basename, dirname, join } from "node:path/posix";
 import { Readable } from "node:stream";
 import type { Request } from "express";
@@ -159,10 +160,7 @@ class VfsResource implements Resource {
 
   async getStream(range?: { start: number; end: number }) {
     const stream = await this.fs
-      .read(
-        this.path,
-        range && { offset: range.start, length: range.end - range.start + 1 },
-      )
+      .read(this.path, range?.start, range && range.end - range.start + 1)
       .catch((err) => {
         if (err instanceof NotFoundError || err instanceof NotDirectoryError)
           throw new ResourceNotFoundError(err.message);
@@ -186,6 +184,8 @@ class VfsResource implements Resource {
         this.path,
         Readable.toWeb(input) as unknown as ReadableStream<Uint8Array>,
         size,
+        0,
+        constants.O_TRUNC,
       )
       .catch((err) => {
         if (err instanceof NotFoundError || err instanceof NotDirectoryError)
@@ -205,6 +205,8 @@ class VfsResource implements Resource {
           this.path,
           new Response().body as ReadableStream<Uint8Array>,
           0,
+          0,
+          constants.O_TRUNC,
         );
     } catch (err) {
       if (err instanceof NotFoundError || err instanceof NotDirectoryError)
@@ -240,7 +242,13 @@ class VfsResource implements Resource {
             throw new ResourceNotFoundError(err.message);
           throw err;
         });
-        await this.fs.splice(path, input, await this.getLength());
+        await this.fs.splice(
+          path,
+          input,
+          await this.getLength(),
+          0,
+          constants.O_TRUNC,
+        );
       }
       const props = await this.fs.getXAttr(this.path, propertiesKey);
       if (props !== null) await this.fs.setXAttr(path, propertiesKey, props);
