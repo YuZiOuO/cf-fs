@@ -19,15 +19,13 @@ export type InodeBase = {
 export interface FileInode extends InodeBase {
   readonly kind: "file";
   fileOperations: {
-    read(range?: {
-      offset: number;
-      length: number;
-    }): Promise<ReadableStream<Uint8Array>>;
+    read(offset?: number, length?: number): Promise<ReadableStream<Uint8Array>>;
     // Returns the number of bytes spliced from data.
     splice(
       data: ReadableStream<Uint8Array>,
       size: number,
-      mode: "w" | "a",
+      offset?: number,
+      flags?: number,
     ): Promise<number>;
   };
 }
@@ -72,11 +70,13 @@ export interface VirtualFileSystem {
       path: Dentry,
       data: ReadableStream<Uint8Array>,
       size: number,
-      mode?: "w" | "a",
+      offset?: number,
+      flags?: number,
     ): Promise<void>;
     read(
       path: Dentry,
-      range?: { offset: number; length: number },
+      offset?: number,
+      length?: number,
     ): Promise<ReadableStream<Uint8Array>>;
     mkdir(path: Dentry): Promise<void>;
     remove(path: Dentry): Promise<void>;

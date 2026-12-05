@@ -44,7 +44,7 @@ browser.get("*", async (c, next) => {
           const { readable, writable } = new FixedLengthStream(end - start);
           c.executionCtx.waitUntil(
             fs.userOperations
-              .read(path, { offset: start, length: end - start })
+              .read(path, start, end - start)
               .then((body) => body.pipeTo(writable))
               .catch((error) => writable.abort(error).catch(() => {})),
           );
