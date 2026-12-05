@@ -5,6 +5,7 @@ import { createFileResponse } from "@remix-run/response/file";
 import { Hono } from "hono";
 import { html as escapedHtml } from "hono/html";
 import { contentType } from "mime-types";
+import { version } from "../../../package.json";
 import uploadScript from "../../../.wrangler/upload";
 import { createFileSystem, NotFoundError } from "../../fs";
 import { decodePath, toHref } from "../../path";
@@ -121,7 +122,7 @@ browser.get("*", async (c, next) => {
           truncated ? 0 : NAME_WIDTH - characters.length - slash.length,
         )} ${day}-${month}-${year} ${clock.slice(0, 5)} ${(entry.directory ? "-" : String(entry.size)).padStart(19)}\r\n`;
       }),
-      escapedHtml`</pre><hr>`,
+      escapedHtml`</pre><hr><footer>cf-fs v${version}</footer>\r\n`,
       escapedHtml`<script type="module" src="/__cf_fs/upload.js"></script>\r\n`,
       escapedHtml`</body>\r\n`,
       escapedHtml`</html>\r\n`,

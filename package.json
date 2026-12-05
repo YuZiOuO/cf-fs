@@ -25,6 +25,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "build": "wrangler deploy --dry-run --minify --outdir dist",
+    "prepack": "bun run build",
     "cf-typegen": "wrangler types --env-interface CloudflareBindings",
     "test": "bash test/litmus.sh"
   },
