@@ -16,6 +16,7 @@ jobs:
         with:
           bun-version: canary
       - run: bun install --frozen-lockfile
+      - run: bun run build
       - parallel:
           - run: bun fmt --check
           - run: bun lint
@@ -27,7 +28,7 @@ jobs:
               bun run test
 
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/canary')
     needs: check
     runs-on: ubuntu-latest
     permissions:

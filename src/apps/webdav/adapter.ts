@@ -27,9 +27,9 @@ import {
   NotDirectoryError,
   NotFoundError,
   type VirtualFileSystem,
-} from "../fs";
-import type { Stat } from "../fs/interface";
-import { decodePath, toHref } from "../path";
+} from "../../fs";
+import type { Stat } from "../../fs/interface";
+import { decodePath, toHref } from "../../path";
 
 const propertiesKey = "user.nephele.properties";
 const lockPrefix = "user.nephele.lock.";
@@ -181,19 +181,19 @@ class VfsResource implements Resource {
     const size = Number(this.adapter.request.get("Content-Length"));
     if (!Number.isSafeInteger(size) || size < 0)
       throw new BadRequestError("Content-Length is required for PUT");
-    const { readable, writable } = new FixedLengthStream(size);
-    await Promise.all([
-      (Readable.toWeb(input) as unknown as ReadableStream<Uint8Array>).pipeTo(
-        writable,
-      ),
-      this.fs.write(this.path, readable).catch((err) => {
+    await this.fs
+      .splice(
+        this.path,
+        Readable.toWeb(input) as unknown as ReadableStream<Uint8Array>,
+        size,
+      )
+      .catch((err) => {
         if (err instanceof NotFoundError || err instanceof NotDirectoryError)
           throw new ResourceTreeNotCompleteError(err.message);
         if (err instanceof IsDirectoryError)
           throw new MethodNotSupportedError(err.message);
         throw err;
-      }),
-    ]);
+      });
     this.snapshot = undefined;
   }
 
@@ -201,9 +201,10 @@ class VfsResource implements Resource {
     try {
       if (this.collection) await this.fs.mkdir(this.path);
       else
-        await this.fs.write(
+        await this.fs.splice(
           this.path,
-          new Response(new Uint8Array()).body as ReadableStream<Uint8Array>,
+          new Response().body as ReadableStream<Uint8Array>,
+          0,
         );
     } catch (err) {
       if (err instanceof NotFoundError || err instanceof NotDirectoryError)
@@ -239,13 +240,7 @@ class VfsResource implements Resource {
             throw new ResourceNotFoundError(err.message);
           throw err;
         });
-        const { readable, writable } = new FixedLengthStream(
-          await this.getLength(),
-        );
-        await Promise.all([
-          input?.pipeTo(writable) ?? writable.close(),
-          this.fs.write(path, readable),
-        ]);
+        await this.fs.splice(path, input, await this.getLength());
       }
       const props = await this.fs.getXAttr(this.path, propertiesKey);
       if (props !== null) await this.fs.setXAttr(path, propertiesKey, props);

@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { setTimeout as delay } from "node:timers/promises";
 import { Permission } from "unix-permissions";
 import type {
   InodeIndex,
@@ -95,8 +96,12 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   private async lock(index: InodeIndex): Promise<string> {
     const lockToken = crypto.randomUUID();
     try {
-      while (!(await this.locks.tryLock(index, lockToken))) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
+      for (
+        let wait = 100;
+        !(await this.locks.tryLock(index, lockToken));
+        wait = Math.min(wait * 2, 1000)
+      ) {
+        await delay(wait);
       }
     } catch (err) {
       rethrow(err);
@@ -123,9 +128,11 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   }
 
   userOperations = {
-    write: async (
+    splice: async (
       path: Dentry,
       data: ReadableStream<Uint8Array>,
+      size: number,
+      mode: "w" | "a" = "w",
     ): Promise<void> => {
       const sb = this.superBlock();
       const { inode, version, lockToken } = await CASSpin(async () => {
@@ -157,8 +164,10 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       });
 
       try {
+        const written = await inode.fileOperations.splice(data, size, mode);
+        if (mode === "a" && written === 0) return;
         const attrs = {
-          size: await inode.addressSpaceOperations.put(data),
+          size: mode === "a" ? inode.size + written : written,
           modifiedTime: Date.now(),
         };
         try {
@@ -184,7 +193,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     read: async (path: Dentry, range?: { offset: number; length: number }) => {
       const { inode } = (await this.resolve(path)).at(-1)!;
       if (inode.kind !== "file") throw new IsDirectoryError(path);
-      return inode.addressSpaceOperations.read(range);
+      return inode.fileOperations.read(range);
     },
 
     mkdir: async (path: Dentry): Promise<void> => {
@@ -337,33 +346,64 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   };
 }
 
-const LOCK_TTL_MS = 120_000;
+const LOCK_TTL_MS = 20_000;
 
 export class LockServiceState extends DurableObject {
-  private locks = new Map<number, { lockToken: string; expires: number }>();
+  constructor(ctx: DurableObjectState, env: CloudflareBindings) {
+    super(ctx, env);
+    void this.ctx.blockConcurrencyWhile(async () => {
+      this.ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS inode_locks (
+          idx INTEGER PRIMARY KEY,
+          lockToken TEXT NOT NULL,
+          expires INTEGER NOT NULL
+        )
+      `);
+      if ((await this.ctx.storage.getAlarm()) === null)
+        await this.ctx.storage.setAlarm(Date.now() + 24 * 60 * 60 * 1000);
+    });
+  }
+
+  async alarm(): Promise<void> {
+    await this.ctx.storage.setAlarm(Date.now() + 24 * 60 * 60 * 1000);
+    this.ctx.storage.sql.exec(
+      "DELETE FROM inode_locks WHERE expires <= ?",
+      Date.now(),
+    );
+  }
 
   tryLock(index: number, lockToken: string): boolean {
-    const existing = this.locks.get(index);
     const now = Date.now();
-    if (existing && existing.expires > now && existing.lockToken !== lockToken)
-      return false;
-    this.locks.set(index, { lockToken, expires: now + LOCK_TTL_MS });
-    return true;
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      `INSERT INTO inode_locks (idx, lockToken, expires) VALUES (?, ?, ?)
+       ON CONFLICT(idx) DO UPDATE SET lockToken = excluded.lockToken, expires = excluded.expires
+       WHERE inode_locks.expires <= ? OR inode_locks.lockToken = excluded.lockToken`,
+      index,
+      lockToken,
+      now + LOCK_TTL_MS,
+      now,
+    );
+    return rowsWritten === 1;
   }
 
   renew(index: number, lockToken: string): void {
-    const existing = this.locks.get(index);
-    if (!existing || existing.lockToken !== lockToken) {
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      "UPDATE inode_locks SET expires = ? WHERE idx = ? AND lockToken = ?",
+      Date.now() + LOCK_TTL_MS,
+      index,
+      lockToken,
+    );
+    if (rowsWritten !== 1)
       throw new InternalError(`inode ${index} is not locked by ${lockToken}`);
-    }
-    existing.expires = Date.now() + LOCK_TTL_MS;
   }
 
   unlock(index: number, lockToken: string): void {
-    const existing = this.locks.get(index);
-    if (!existing || existing.lockToken !== lockToken) {
+    const { rowsWritten } = this.ctx.storage.sql.exec(
+      "DELETE FROM inode_locks WHERE idx = ? AND lockToken = ?",
+      index,
+      lockToken,
+    );
+    if (rowsWritten !== 1)
       throw new InternalError(`inode ${index} is not locked by ${lockToken}`);
-    }
-    this.locks.delete(index);
   }
 }

@@ -2,6 +2,10 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cf-fs",
   "main": "src/index.ts",
+  "build": {
+    "command": "bun scripts/build.ts",
+    "watch_dir": "src",
+  },
   "compatibility_date": "2026-07-27",
   "exports": {
     "FileSystemState": {
@@ -32,15 +36,7 @@
     ],
   },
   "observability": {
-    "enabled": true,
-    "logs": {
-      "enabled": true,
-      "head_sampling_rate": 0.2,
-      "invocation_logs": true,
-    },
-    "traces": {
-      "enabled": true,
-    },
+    "enabled": false,
   },
   "upload_source_maps": true,
   "compatibility_flags": ["nodejs_compat"],
