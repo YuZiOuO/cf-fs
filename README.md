@@ -1,6 +1,6 @@
 <div align="center">
   <img src=".github/cf-fs-banner.png" alt="cf-fs · WebDAV / Cloudflare R2" width="960" />
-  <p><strong>A lightweight, extensible WebDAV drive you can deploy for free in one command.</strong></p>
+  <p><strong>A lightweight, extensible WebDAV drive with large-file support, deployed for free in one command.</strong></p>
   <p><a href="README.zh_CN.md">简体中文</a></p>
 </div>
 
@@ -8,6 +8,7 @@
 with a WebDAV client or manage them through the built-in web interface.
 
 - **Concurrent requests** — Worker instances can handle requests in parallel while the filesystem maintains eventual consistency.
+- **Large files** — The default backend supports uploading files up to 5 GB, bypassing the Workers 128 MB request body limit.
 - **Pluggable storage** — Add a backend by implementing a handful of atomic operations.
 - **One-command deployment** — Use the CLI to deploy a ready-to-use drive on Cloudflare's free tier with the included R2 and Durable Objects backend.
 

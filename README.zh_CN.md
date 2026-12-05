@@ -1,12 +1,13 @@
 <div align="center">
   <img src=".github/cf-fs-banner.png" alt="cf-fs · WebDAV / Cloudflare R2" width="960" />
-  <p><strong>一键部署免费的轻量、可扩展 WebDAV 云盘。</strong></p>
+  <p><strong>轻量、可扩展、支持大文件的 WebDAV 云盘，一条命令免费部署。</strong></p>
   <p><a href="README.md">English</a></p>
 </div>
 
 `cf-fs` 基于 Cloudflare Workers 提供类 POSIX 文件系统框架，可通过 WebDAV 客户端或内置浏览器界面访问，并自行接入储存后端。
 
 - **可并发** — 不同 Worker 实例可并行处理请求，文件系统保持最终一致性。
+- **大文件** — 默认实现支持上传 5 GB 以内的文件，突破 Workers 128 MB 请求体大小限制。
 - **可扩展** — 接入新存储后端只需实现少量原子操作。
 - **轻量化** — 提供默认存储实现，只需 CLI 和一个 Cloudflare 免费账号，一键部署，开箱即用，随时随地访问和管理。
 
