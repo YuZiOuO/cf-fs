@@ -3,6 +3,7 @@ import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { createServer } from "nephele";
 import { createFileSystem } from "../../fs";
+import { decodePath, isWithin } from "../../path";
 import { VfsAdapter } from "./adapter";
 
 const port = 3000;
@@ -23,7 +24,15 @@ createServer(
   .listen(port);
 const bridge = httpServerHandler(port);
 
-export default new Hono<{ Bindings: CloudflareBindings }>().all("*", (c) => {
+export default new Hono<{ Bindings: CloudflareBindings }>()
+  .delete("*", async (c, next) => {
+    const path = decodePath(new URL(c.req.url).pathname);
+    const mounts = await createFileSystem(c.env).listMounts();
+    if (mounts.some((m) => isWithin(m.path, path)))
+      return c.text("Forbidden", 403);
+    return next();
+  })
+  .all("*", (c) => {
   const url = new URL(c.req.url);
   const headers = new Headers(c.req.raw.headers);
   headers.set("X-Forwarded-Proto", url.protocol.slice(0, -1));

@@ -43,6 +43,9 @@
       },
     ],
   },
+  "vars": {
+    "ROOT_TOKEN": "",
+  },
   "observability": {
     "enabled": false,
   },

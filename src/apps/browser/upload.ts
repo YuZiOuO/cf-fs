@@ -1,5 +1,5 @@
 import { hc } from "hono/client";
-import type { UploadAppType } from "../upload";
+import type { MultipartAppType } from "../multipart";
 
 declare const document: {
   querySelector(selector: "#upload"): EventTarget;
@@ -21,7 +21,7 @@ const form = document.querySelector("#upload");
 const input = document.querySelector("input[type=file]");
 const button = document.querySelector("#upload button");
 const progress = document.querySelector("#upload output");
-const uploads = hc<UploadAppType>("/__cf_fs/uploads");
+const uploads = hc<MultipartAppType>("/__cf_fs/multipart");
 const partSize = 16 * 1024 * 1024;
 const concurrency = 6;
 let controller: AbortController | null = null;
