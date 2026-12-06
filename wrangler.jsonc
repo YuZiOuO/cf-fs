@@ -8,11 +8,15 @@
   },
   "compatibility_date": "2026-07-27",
   "exports": {
-    "FileSystemState": {
+    "DurableObjectSuperBlockState": {
       "type": "durable-object",
       "storage": "sqlite",
     },
-    "LockServiceState": {
+    "LockManager": {
+      "type": "durable-object",
+      "storage": "sqlite",
+    },
+    "MountManager": {
       "type": "durable-object",
       "storage": "sqlite",
     },
@@ -26,17 +30,27 @@
   "durable_objects": {
     "bindings": [
       {
-        "name": "FileSystemState",
-        "class_name": "FileSystemState",
+        "name": "DurableObjectSuperBlockState",
+        "class_name": "DurableObjectSuperBlockState",
       },
       {
-        "name": "LockServiceState",
-        "class_name": "LockServiceState",
+        "name": "LockManager",
+        "class_name": "LockManager",
+      },
+      {
+        "name": "MountManager",
+        "class_name": "MountManager",
       },
     ],
   },
+  "vars": {
+    "ROOT_TOKEN": "",
+  },
   "observability": {
     "enabled": false,
+  },
+  "placement": {
+    "mode": "smart",
   },
   "upload_source_maps": true,
   "compatibility_flags": ["nodejs_compat"],
