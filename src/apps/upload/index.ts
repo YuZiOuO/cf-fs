@@ -1,16 +1,18 @@
 import { constants } from "node:fs";
 import { Hono, type Context } from "hono";
 import {
-  AlreadyExistsError,
+  EEXIST,
   createFileSystem,
-  IsDirectoryError,
-  NotDirectoryError,
-  NotFoundError,
+  EISDIR,
+  ENOTDIR,
+  ENOENT,
 } from "../../fs";
 import { decodePath } from "../../path";
 
 const stagingDirectory = "/.cf-fs-upload-caches";
 const sessionXAttr = "cf-fs-upload-session";
+
+type UploadSession = { path: string; partSize: number };
 
 const upload = new Hono<{ Bindings: CloudflareBindings }>()
   .post(
@@ -19,13 +21,13 @@ const upload = new Hono<{ Bindings: CloudflareBindings }>()
       c: Context<
         { Bindings: CloudflareBindings },
         "/",
-        { in: { json: { path: string; partSize: number } } }
+        { in: { json: UploadSession } }
       >,
     ) => {
-      let path: string;
-      let partSize: number;
+      let path;
+      let partSize;
       try {
-        const request = await c.req.json<{ path: string; partSize: number }>();
+        const request = await c.req.json<UploadSession>();
         path = decodePath(request.path);
         partSize = request.partSize;
       } catch {
@@ -41,7 +43,7 @@ const upload = new Hono<{ Bindings: CloudflareBindings }>()
 
       const fs = createFileSystem(c.env).userOperations;
       await fs.mkdir(stagingDirectory).catch((error) => {
-        if (!(error instanceof AlreadyExistsError)) throw error;
+        if (!(error instanceof EEXIST)) throw error;
       });
       const id = crypto.randomUUID();
       const directory = `${stagingDirectory}/${id}`;
@@ -76,15 +78,15 @@ const upload = new Hono<{ Bindings: CloudflareBindings }>()
 
     const directory = `${stagingDirectory}/${id}`;
     const fs = createFileSystem(c.env).userOperations;
-    let raw: string | null;
+    let raw;
     try {
       raw = await fs.getXAttr(directory, sessionXAttr);
     } catch (error) {
-      if (error instanceof NotFoundError)
+      if (error instanceof ENOENT)
         return c.text("Upload not found", 404);
       throw error;
     }
-    const session = JSON.parse(raw!) as { path: string; partSize: number };
+    const session = JSON.parse(raw!) as UploadSession;
     const offset = (partNumber - 1) * session.partSize;
     if (size > session.partSize || !Number.isSafeInteger(offset))
       return c.text("Invalid upload part", 400);
@@ -97,7 +99,7 @@ const upload = new Hono<{ Bindings: CloudflareBindings }>()
         constants.O_DIRECT,
       );
     } catch (error) {
-      if (error instanceof NotFoundError)
+      if (error instanceof ENOENT)
         return c.text("Upload not found", 404);
       throw error;
     }
@@ -107,17 +109,17 @@ const upload = new Hono<{ Bindings: CloudflareBindings }>()
     const id = c.req.param("id");
     const directory = `${stagingDirectory}/${id}`;
     const fs = createFileSystem(c.env).userOperations;
-    let raw: string | null;
+    let raw;
     try {
       raw = await fs.getXAttr(directory, sessionXAttr);
     } catch (error) {
-      if (error instanceof NotFoundError)
+      if (error instanceof ENOENT)
         return c.text("Upload not found", 404);
       throw error;
     }
     const session = JSON.parse(raw!) as { path: string };
     const file = await fs.stat(`${directory}/file`).catch((error) => {
-      if (error instanceof NotFoundError) return null;
+      if (error instanceof ENOENT) return null;
       throw error;
     });
     if (!file || file.kind !== "file" || file.size === 0)
@@ -126,10 +128,10 @@ const upload = new Hono<{ Bindings: CloudflareBindings }>()
     try {
       await fs.stat(session.path);
     } catch (error) {
-      if (error instanceof NotFoundError) created = true;
+      if (error instanceof ENOENT) created = true;
       else if (
-        error instanceof NotDirectoryError ||
-        error instanceof IsDirectoryError
+        error instanceof ENOTDIR ||
+        error instanceof EISDIR
       )
         return c.text("Path conflict", 409);
       else throw error;
@@ -138,15 +140,15 @@ const upload = new Hono<{ Bindings: CloudflareBindings }>()
       await fs.rename(`${directory}/file`, session.path);
     } catch (error) {
       if (
-        error instanceof NotFoundError ||
-        error instanceof NotDirectoryError ||
-        error instanceof IsDirectoryError
+        error instanceof ENOENT ||
+        error instanceof ENOTDIR ||
+        error instanceof EISDIR
       )
         return c.text("Path conflict", 409);
       throw error;
     }
     await fs.remove(directory).catch((error) => {
-      if (!(error instanceof NotFoundError))
+      if (!(error instanceof ENOENT))
         console.warn("Upload cleanup failed", id, error);
     });
     return c.body(null, created ? 201 : 204);
@@ -156,10 +158,10 @@ const upload = new Hono<{ Bindings: CloudflareBindings }>()
     const fs = createFileSystem(c.env).userOperations;
     const directory = `${stagingDirectory}/${id}`;
     await fs.remove(`${directory}/file`).catch((error) => {
-      if (!(error instanceof NotFoundError)) throw error;
+      if (!(error instanceof ENOENT)) throw error;
     });
     await fs.remove(directory).catch((error) => {
-      if (!(error instanceof NotFoundError)) throw error;
+      if (!(error instanceof ENOENT)) throw error;
     });
     return c.body(null, 204);
   });

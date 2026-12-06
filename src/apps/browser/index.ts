@@ -7,7 +7,7 @@ import { html as escapedHtml } from "hono/html";
 import { contentType } from "mime-types";
 import { version } from "../../../package.json";
 import uploadScript from "../../../.wrangler/upload";
-import { createFileSystem, NotFoundError } from "../../fs";
+import { createFileSystem, ENOENT } from "../../fs";
 import { decodePath, toHref } from "../../path";
 
 const browser = new Hono<{ Bindings: CloudflareBindings }>();
@@ -21,7 +21,7 @@ browser.get("/__cf_fs/upload.js", (c) =>
 
 browser.get("*", async (c, next) => {
   const requestUrl = new URL(c.req.url);
-  let path: string;
+  let path;
   try {
     path = decodePath(requestUrl.pathname);
   } catch {
@@ -33,7 +33,7 @@ browser.get("*", async (c, next) => {
   try {
     stat = await fs.userOperations.stat(path);
   } catch (err) {
-    if (err instanceof NotFoundError) return next();
+    if (err instanceof ENOENT) return next();
     throw err;
   }
   if (stat.kind === "file") {
@@ -45,7 +45,7 @@ browser.get("*", async (c, next) => {
           const { readable, writable } = new FixedLengthStream(end - start);
           c.executionCtx.waitUntil(
             fs.userOperations
-              .read(path, start, end - start)
+              .pread(path, start, end - start)
               .then((body) => body.pipeTo(writable))
               .catch((error) => writable.abort(error).catch(() => {})),
           );
@@ -70,7 +70,7 @@ browser.get("*", async (c, next) => {
 
   const entries = (
     await Promise.all(
-      (await fs.userOperations.list(path))
+      (await fs.userOperations.readdir(path))
         .filter((name) => !name.startsWith("."))
         .map(async (name) => {
           const stat = await fs.userOperations.stat(join(path, name));
