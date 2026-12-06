@@ -4,12 +4,13 @@ import Cloudflare from "cloudflare";
 import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { CliAuthError, createCliAuth, fileLock, fileStorage } from "cli-auth";
 import { Command } from "commander";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { domains } from "./domains";
+import { mounts } from "./mounts";
 
 declare const Bun: { JSONC: { parse(text: string): unknown } };
 
@@ -139,18 +140,42 @@ program
   .description("Create or update an instance with the current CLI version")
   .action(async (tag: string, username: string, password: string) => {
     const { scripts } = cloudflare.workers;
-    const { buckets } = cloudflare.r2;
     const worker = workerName(tag);
-    const bucket = `${worker}-data`;
     const { result } = await scripts.list(account);
     const exists = result.some(({ id }) => id === worker);
+    const existingBindings = exists
+      ? ((await scripts.scriptAndVersionSettings.get(worker, account))
+          .bindings ?? [])
+      : [];
+    const existingR2Bindings = existingBindings.flatMap((b) =>
+      b.type === "r2_bucket"
+        ? [
+            {
+              name: b.name,
+              type: "r2_bucket" as const,
+              bucket_name: b.bucket_name,
+            },
+          ]
+        : [],
+    );
+    const existingRootToken = existingBindings.find(
+      (b) => b.type === "plain_text" && b.name === "ROOT_TOKEN",
+    );
+    const rootToken =
+      existingRootToken?.type === "plain_text" && existingRootToken.text
+        ? existingRootToken.text
+        : randomBytes(32).toString("hex");
 
     const cwd = join(import.meta.dirname, "..");
     const { durable_objects, ...config } = Bun.JSONC.parse(
       await readFile(join(cwd, "wrangler.jsonc"), "utf8"),
     ) as Pick<
       ScriptUpdateParams.Metadata,
-      "compatibility_date" | "compatibility_flags" | "exports" | "observability"
+      | "compatibility_date"
+      | "compatibility_flags"
+      | "exports"
+      | "observability"
+      | "placement"
     > & {
       durable_objects: { bindings: { name: string; class_name: string }[] };
     };
@@ -170,6 +195,7 @@ program
         compatibility_flags: config.compatibility_flags,
         exports: config.exports,
         observability: config.observability,
+        placement: config.placement,
         main_module: "index.js",
         tags: [marker, `${tagPrefix}${tag}`],
         bindings: [
@@ -177,27 +203,14 @@ program
             ...binding,
             type: "durable_object_namespace" as const,
           })),
-          { name: "BUCKET", type: "r2_bucket", bucket_name: bucket },
+          ...existingR2Bindings,
+          { name: "ROOT_TOKEN", type: "plain_text", text: rootToken },
           { name: "USERNAME", type: "secret_text", text: username },
           { name: "PASSWORD", type: "secret_text", text: password },
         ],
       } satisfies ScriptUpdateParams.Metadata),
     );
     const { subdomain } = await cloudflare.workers.subdomains.get(account);
-    if (!exists) await buckets.create({ ...account, name: bucket });
-    await buckets.lifecycle.update(bucket, {
-      ...account,
-      rules: [
-        {
-          id: "abort-incomplete-multipart",
-          enabled: true,
-          conditions: { prefix: "" },
-          abortMultipartUploadsTransition: {
-            condition: { type: "Age", maxAge: 24 * 60 * 60 },
-          },
-        },
-      ],
-    });
     await cloudflare.put(
       `/accounts/${account.account_id}/workers/scripts/${worker}`,
       { body: form },
@@ -208,12 +221,11 @@ program
 
 program
   .command("destroy <tag>")
-  .description("Delete an instance and its stored data")
+  .description("Delete an instance and its managed R2 data")
   .action(async (tag: string) => {
     const { scripts } = cloudflare.workers;
     const { buckets } = cloudflare.r2;
     const worker = workerName(tag);
-    const bucket = `${worker}-data`;
     const { result } = await scripts.list({
       ...account,
       tags: `${marker}:yes`,
@@ -229,32 +241,40 @@ program
       worker,
       account,
     );
-    if (
-      !bindings?.some(
-        (binding) =>
-          binding.type === "r2_bucket" &&
-          binding.name === "BUCKET" &&
-          binding.bucket_name === bucket,
-      )
-    )
-      throw new Error(`Unexpected R2 binding for ${tag}`);
+    const managedBuckets = [
+      ...new Set(
+        (bindings ?? []).flatMap((b) =>
+          b.type === "r2_bucket" && b.bucket_name.startsWith(`${worker}-`)
+            ? [b.bucket_name]
+            : [],
+        ),
+      ),
+    ];
 
     await scripts.delete(worker, account);
-    const path = `/accounts/${account.account_id}/r2/buckets/${bucket}/jobs`;
-    let { result: job } = await cloudflare.post<{
-      result: { id: string; status: string };
-    }>(path, { body: { jobType: "prefixDelete", prefix: "" } });
-    while (job.status === "ENQUEUED" || job.status === "RUNNING") {
-      await setTimeout(1000);
-      ({ result: job } = await cloudflare.get<{ result: typeof job }>(
-        `${path}/${job.id}`,
-      ));
+    for (const bucket of managedBuckets) {
+      const path = `/accounts/${account.account_id}/r2/buckets/${bucket}/jobs`;
+      let { result: job } = await cloudflare.post<{
+        result: { id: string; status: string };
+      }>(path, { body: { jobType: "prefixDelete", prefix: "" } });
+      while (job.status === "ENQUEUED" || job.status === "RUNNING") {
+        await setTimeout(1000);
+        ({ result: job } = await cloudflare.get<{ result: typeof job }>(
+          `${path}/${job.id}`,
+        ));
+      }
+      if (job.status !== "COMPLETED")
+        throw new Error(`R2 bucket cleanup failed for ${bucket}: ${job.status}`);
+      await buckets.delete(bucket, account);
     }
-    if (job.status !== "COMPLETED")
-      throw new Error(`R2 bucket cleanup failed for ${bucket}: ${job.status}`);
-    await buckets.delete(bucket, account);
     console.log(`Destroyed ${tag}`);
   });
+
+program.addCommand(
+  mounts
+    .create(() => ({ cloudflare, account }), workerName)
+    .helpGroup("Mounts:"),
+);
 
 program.addCommand(
   domains
