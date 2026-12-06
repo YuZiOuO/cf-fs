@@ -9,13 +9,17 @@ export interface R2Config {
 
 export class R2ObjectStore implements ObjectStore {
   readonly id;
-  private readonly bucket;
+  private readonly binding;
 
   constructor({ binding }: R2Config) {
-    const bucket = Reflect.get(env, binding) as R2Bucket | undefined;
-    if (!bucket) throw new InvalidConfigError(`missing R2 binding ${binding}`);
     this.id = `r2:${binding}`;
-    this.bucket = bucket;
+    this.binding = binding;
+  }
+
+  private get bucket() {
+    const bucket = Reflect.get(env, this.binding) as R2Bucket | undefined;
+    if (!bucket) throw new InvalidConfigError(`missing R2 binding ${this.binding}`);
+    return bucket;
   }
 
   async get(key: string, range?: { offset?: number; length?: number }) {

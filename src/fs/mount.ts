@@ -25,12 +25,14 @@ export class MountManager extends DurableObject {
   }
 
   mount(path: Dentry, config: MountConfig) {
-    const { rowsWritten } = this.ctx.storage.sql.exec(
-      "INSERT INTO mounts (path, config) VALUES (?, ?) ON CONFLICT(path) DO NOTHING",
-      path,
-      JSON.stringify(config),
-    );
-    if (rowsWritten === 0) throw new EBUSY(path);
+    const inserted = this.ctx.storage.sql
+      .exec(
+        "INSERT INTO mounts (path, config) VALUES (?, ?) ON CONFLICT(path) DO NOTHING RETURNING path",
+        path,
+        JSON.stringify(config),
+      )
+      .toArray();
+    if (inserted.length === 0) throw new EBUSY(path);
   }
 
   umount(path: Dentry) {
@@ -43,7 +45,9 @@ export class MountManager extends DurableObject {
     ) {
       throw new EBUSY(path);
     }
-    const { rowsWritten } = sql.exec("DELETE FROM mounts WHERE path = ?", path);
-    if (rowsWritten === 0) throw new ENOENT(path);
+    const deleted = sql
+      .exec("DELETE FROM mounts WHERE path = ? RETURNING path", path)
+      .toArray();
+    if (deleted.length === 0) throw new ENOENT(path);
   }
 }

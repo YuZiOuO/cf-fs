@@ -80,7 +80,10 @@ export class S3ObjectStore implements ObjectStore {
       new PutObjectCommand({
         Bucket: this.bucket,
         Key: key,
-        Body: size === 0 ? new Uint8Array() : data,
+        Body:
+          size === 0
+            ? new Uint8Array()
+            : data.pipeThrough(new FixedLengthStream(size)),
         ContentLength: size,
       }),
     );
@@ -133,7 +136,7 @@ export class S3ObjectStore implements ObjectStore {
           Key: key,
           UploadId: uploadId,
           PartNumber: partNumber,
-          Body: data,
+          Body: data.pipeThrough(new FixedLengthStream(size)),
           ContentLength: size,
         }),
       );
