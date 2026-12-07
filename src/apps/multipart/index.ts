@@ -23,7 +23,10 @@ const multipart = new Hono<{ Bindings: CloudflareBindings }>()
       "json",
       z.object({
         path: z.string(),
-        partSize: z.int().min(5 * 1024 * 1024).max(64 * 1024 * 1024),
+        partSize: z
+          .int()
+          .min(5 * 1024 * 1024)
+          .max(64 * 1024 * 1024),
       }),
     ),
     async (c) => {
@@ -37,7 +40,10 @@ const multipart = new Hono<{ Bindings: CloudflareBindings }>()
       if (path === "/") return c.text("Invalid path", 400);
 
       const fs = createFileSystem(c.env).userOperations;
-      const tempFile = join(dirname(path), `${tempPrefix}${crypto.randomUUID()}`);
+      const tempFile = join(
+        dirname(path),
+        `${tempPrefix}${crypto.randomUUID()}`,
+      );
       try {
         await fs.splice(
           tempFile,
@@ -51,7 +57,11 @@ const multipart = new Hono<{ Bindings: CloudflareBindings }>()
           return c.text("Path conflict", 409);
         throw error;
       }
-      await fs.setXAttr(tempFile, sessionXAttr, JSON.stringify({ path, partSize }));
+      await fs.setXAttr(
+        tempFile,
+        sessionXAttr,
+        JSON.stringify({ path, partSize }),
+      );
       return c.json({ id: Buffer.from(tempFile).toString("base64url") });
     },
   )

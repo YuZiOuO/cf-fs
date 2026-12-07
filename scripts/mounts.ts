@@ -134,9 +134,14 @@ export const mounts = {
           ],
         });
 
-        if (!bindings.some((b) => b.type === "r2_bucket" && b.name === binding)) {
+        if (
+          !bindings.some((b) => b.type === "r2_bucket" && b.name === binding)
+        ) {
           const { exports } = Bun.JSONC.parse(
-            await readFile(join(import.meta.dirname, "..", "wrangler.jsonc"), "utf8"),
+            await readFile(
+              join(import.meta.dirname, "..", "wrangler.jsonc"),
+              "utf8",
+            ),
           ) as { exports: Record<string, unknown> };
           const form = new FormData();
           form.set(

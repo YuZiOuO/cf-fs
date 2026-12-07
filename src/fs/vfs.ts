@@ -1,5 +1,10 @@
 import { constants } from "node:fs";
-import { basename, dirname, relative, resolve as resolvePath } from "node:path/posix";
+import {
+  basename,
+  dirname,
+  relative,
+  resolve as resolvePath,
+} from "node:path/posix";
 import { setTimeout as delay } from "node:timers/promises";
 import { Permission } from "unix-permissions";
 import {
@@ -73,9 +78,12 @@ export class VirtualFileSystem implements IVirtualFileSystem {
 
   private async matchMount(path: Dentry, records?: CachedMount[]) {
     const normalized = resolvePath("/", path);
-    const mount = (records ?? (await this.loadMounts())).reduce<CachedMount | undefined>(
+    const mount = (records ?? (await this.loadMounts())).reduce<
+      CachedMount | undefined
+    >(
       (best, record) =>
-        isWithin(normalized, record.path) && (!best || record.path.length > best.path.length)
+        isWithin(normalized, record.path) &&
+        (!best || record.path.length > best.path.length)
           ? record
           : best,
       undefined,
@@ -108,7 +116,9 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     return {
       parent,
       name: basename(path),
-      pathVersions: snapshots.map(({ inode, version }) => [inode.index, version] as const),
+      pathVersions: snapshots.map(
+        ({ inode, version }) => [inode.index, version] as const,
+      ),
     };
   }
 
@@ -128,7 +138,9 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     const renewal = setInterval(() => {
       void this.lockManager
         .renew(sbId, index, lockToken)
-        .catch((err) => console.warn("Failed to renew write lock", sbId, index, err));
+        .catch((err) =>
+          console.warn("Failed to renew write lock", sbId, index, err),
+        );
     }, LOCK_TTL_MS / 2);
     this.heldLocks.set(lockToken, { sbId, index, renewal });
     return lockToken;
@@ -159,13 +171,18 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       if (normalized === "/") return;
       const mounts = await this.loadMounts();
       if (mounts.some((m) => m.path === normalized)) throw new EBUSY(path);
-      const { sb, path: relativePath } = await this.matchMount(normalized, mounts);
+      const { sb, path: relativePath } = await this.matchMount(
+        normalized,
+        mounts,
+      );
       const snapshots = await this.resolve(sb, relativePath);
       if (snapshots.at(-1)!.inode.kind !== "dir") throw new ENOTDIR(path);
       return {
         sb,
         relativePath,
-        pathVersions: snapshots.map(({ inode, version }) => [inode.index, version] as const),
+        pathVersions: snapshots.map(
+          ({ inode, version }) => [inode.index, version] as const,
+        ),
       };
     })();
 
@@ -178,10 +195,17 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     if (!parentCheck) return;
     try {
       await parentCheck.sb
-        .compareExchangeInode({ compare: parentCheck.pathVersions, exchange: [] })
+        .compareExchangeInode({
+          compare: parentCheck.pathVersions,
+          exchange: [],
+        })
         .catch(async (err: unknown) => {
           if (!(err instanceof ConflictError)) throw err;
-          if ((await this.resolve(parentCheck.sb, parentCheck.relativePath)).at(-1)!.inode.kind !== "dir")
+          if (
+            (await this.resolve(parentCheck.sb, parentCheck.relativePath)).at(
+              -1,
+            )!.inode.kind !== "dir"
+          )
             throw new ENOTDIR(path);
         });
     } catch (err) {
@@ -201,7 +225,10 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   }
 
   async listMounts() {
-    return (await this.loadMounts()).map(({ path, config }) => ({ path, config }));
+    return (await this.loadMounts()).map(({ path, config }) => ({
+      path,
+      config,
+    }));
   }
 
   userOperations = {
@@ -221,7 +248,8 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const { inode, lockToken } = await CASSpin(async () => {
         const entry = await this.resolveParent(sb, relativePath);
         const existing = entry.parent.namespaceOperations.lookup(entry.name);
-        const index = existing ?? (await sb.createInode("file", "rw-r--r--")).inode.index;
+        const index =
+          existing ?? (await sb.createInode("file", "rw-r--r--")).inode.index;
         const lockToken = direct ? undefined : await this.lock(sb.id, index);
         try {
           const { inode } = await sb.getInode(index);
@@ -232,7 +260,10 @@ export class VirtualFileSystem implements IVirtualFileSystem {
             );
             entry.parent.namespaceOperations.create(entry.name, index);
             entry.parent.modifiedTime = Date.now();
-            await sb.compareExchangeInode({ compare, exchange: [entry.parent] });
+            await sb.compareExchangeInode({
+              compare,
+              exchange: [entry.parent],
+            });
           }
           return { inode, lockToken };
         } catch (err) {
@@ -242,14 +273,21 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       });
 
       try {
-        const written = await inode.fileOperations.splice(data, size, offset, flags);
+        const written = await inode.fileOperations.splice(
+          data,
+          size,
+          offset,
+          flags,
+        );
         await CASSpin(async () => {
           const fresh = await sb.getInode(inode.index);
           await sb.compareExchangeInode({
             compare: [[inode.index, fresh.version]],
             exchange: [
               Object.assign(fresh.inode, {
-                size: truncate ? written : Math.max(fresh.inode.size, offset + written),
+                size: truncate
+                  ? written
+                  : Math.max(fresh.inode.size, offset + written),
                 modifiedTime: Date.now(),
               }),
             ],
@@ -271,7 +309,10 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const normalized = resolvePath("/", path);
       const mounts = await this.loadMounts();
       if (mounts.some((m) => m.path === normalized)) throw new EEXIST(path);
-      const { sb, path: relativePath } = await this.matchMount(normalized, mounts);
+      const { sb, path: relativePath } = await this.matchMount(
+        normalized,
+        mounts,
+      );
       await CASSpin(async () => {
         const entry = await this.resolveParent(sb, relativePath);
         if (entry.parent.namespaceOperations.lookup(entry.name) !== null)
@@ -290,8 +331,12 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const normalized = resolvePath("/", path);
       const mounts = await this.loadMounts();
       if (mounts.some((m) => m.path === normalized)) throw new EBUSY(path);
-      if (mounts.some((m) => isWithin(m.path, normalized))) throw new ENOTEMPTY(path);
-      const { sb, path: relativePath } = await this.matchMount(normalized, mounts);
+      if (mounts.some((m) => isWithin(m.path, normalized)))
+        throw new ENOTEMPTY(path);
+      const { sb, path: relativePath } = await this.matchMount(
+        normalized,
+        mounts,
+      );
       await CASSpin(async () => {
         const entry = await this.resolveParent(sb, relativePath);
         const index = entry.parent.namespaceOperations.lookup(entry.name);
@@ -299,7 +344,8 @@ export class VirtualFileSystem implements IVirtualFileSystem {
         const { inode, version } = await sb.getInode(index);
         const compare = entry.pathVersions.slice(-1);
         if (inode.kind === "dir") {
-          if (inode.namespaceOperations.list().size > 0) throw new ENOTEMPTY(path);
+          if (inode.namespaceOperations.list().size > 0)
+            throw new ENOTEMPTY(path);
           compare.push([index, version]);
         }
         entry.parent.namespaceOperations.delete(entry.name);
@@ -312,11 +358,16 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const normalizedFrom = resolvePath("/", from);
       const normalizedTo = resolvePath("/", to);
       const mounts = await this.loadMounts();
-      if (mounts.some((m) => isWithin(m.path, normalizedFrom))) throw new EBUSY(from);
-      if (mounts.some((m) => isWithin(m.path, normalizedTo))) throw new EBUSY(to);
+      if (mounts.some((m) => isWithin(m.path, normalizedFrom)))
+        throw new EBUSY(from);
+      if (mounts.some((m) => isWithin(m.path, normalizedTo)))
+        throw new EBUSY(to);
       const source = await this.matchMount(normalizedFrom, mounts);
       const target = await this.matchMount(normalizedTo, mounts);
-      if (source.mountPath !== target.mountPath || source.sb.id !== target.sb.id)
+      if (
+        source.mountPath !== target.mountPath ||
+        source.sb.id !== target.sb.id
+      )
         throw new EXDEV(`${from} -> ${to}`);
       const { sb } = source;
       await CASSpin(async () => {
@@ -325,14 +376,18 @@ export class VirtualFileSystem implements IVirtualFileSystem {
         if (index === null) throw new ENOENT(from);
 
         const dst =
-          source.path === target.path ? src : await this.resolveParent(sb, target.path);
+          source.path === target.path
+            ? src
+            : await this.resolveParent(sb, target.path);
         const sameDir = src.parent.index === dst.parent.index;
         const parent = sameDir ? src.parent : dst.parent;
         const existing = parent.namespaceOperations.lookup(dst.name);
         if (existing === index) return;
 
         const kind =
-          !sameDir || existing !== null ? (await sb.getInode(index)).inode.kind : undefined;
+          !sameDir || existing !== null
+            ? (await sb.getInode(index)).inode.kind
+            : undefined;
         const dstChecks = sameDir
           ? []
           : dst.pathVersions.slice(
@@ -351,7 +406,8 @@ export class VirtualFileSystem implements IVirtualFileSystem {
           if (inode.kind !== kind)
             throw inode.kind === "dir" ? new EISDIR(to) : new ENOTDIR(to);
           if (inode.kind === "dir") {
-            if (inode.namespaceOperations.list().size > 0) throw new ENOTEMPTY(to);
+            if (inode.namespaceOperations.list().size > 0)
+              throw new ENOTEMPTY(to);
             compare.push([inode.index, version]);
           }
           parent.namespaceOperations.delete(dst.name);
@@ -370,7 +426,10 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     readdir: async (path: Dentry) => {
       const normalized = resolvePath("/", path);
       const mounts = await this.loadMounts();
-      const { sb, path: relativePath } = await this.matchMount(normalized, mounts);
+      const { sb, path: relativePath } = await this.matchMount(
+        normalized,
+        mounts,
+      );
       const { inode } = (await this.resolve(sb, relativePath)).at(-1)!;
       if (inode.kind !== "dir") throw new ENOTDIR(path);
       return [
@@ -397,7 +456,9 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     chmod: async (path: Dentry, mode: Permission) => {
       const { sb, path: relativePath } = await this.matchMount(path);
       await CASSpin(async () => {
-        const { inode, version } = (await this.resolve(sb, relativePath)).at(-1)!;
+        const { inode, version } = (await this.resolve(sb, relativePath)).at(
+          -1,
+        )!;
         inode.permission = mode;
         inode.modifiedTime = Date.now();
         await sb.compareExchangeInode({
@@ -409,13 +470,17 @@ export class VirtualFileSystem implements IVirtualFileSystem {
 
     getXAttr: async (path: Dentry, key: string) => {
       const { sb, path: relativePath } = await this.matchMount(path);
-      return (await this.resolve(sb, relativePath)).at(-1)!.inode.inodeOperations.getXAttr(key);
+      return (await this.resolve(sb, relativePath))
+        .at(-1)!
+        .inode.inodeOperations.getXAttr(key);
     },
 
     setXAttr: async (path: Dentry, key: string, value: string) => {
       const { sb, path: relativePath } = await this.matchMount(path);
       await CASSpin(async () => {
-        const { inode, version } = (await this.resolve(sb, relativePath)).at(-1)!;
+        const { inode, version } = (await this.resolve(sb, relativePath)).at(
+          -1,
+        )!;
         inode.inodeOperations.setXAttr(key, value);
         await sb.compareExchangeInode({
           compare: [[inode.index, version]],
@@ -427,13 +492,18 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     listXAttrs: async (path: Dentry) => {
       const { sb, path: relativePath } = await this.matchMount(path);
       return Object.fromEntries(
-        (await this.resolve(sb, relativePath)).at(-1)!.inode.inodeOperations.listXAttr(),
+        (await this.resolve(sb, relativePath))
+          .at(-1)!
+          .inode.inodeOperations.listXAttr(),
       );
     },
 
     flock: async (path: Dentry) => {
       const { sb, path: relativePath } = await this.matchMount(path);
-      return this.lock(sb.id, (await this.resolve(sb, relativePath)).at(-1)!.inode.index);
+      return this.lock(
+        sb.id,
+        (await this.resolve(sb, relativePath)).at(-1)!.inode.index,
+      );
     },
 
     funlock: (lockToken: string) => this.unlock(lockToken),

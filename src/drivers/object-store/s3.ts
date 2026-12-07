@@ -96,7 +96,9 @@ export class S3ObjectStore implements ObjectStore {
           new DeleteObjectsCommand({
             Bucket: this.bucket,
             Delete: {
-              Objects: keys.slice(i * 1000, (i + 1) * 1000).map((Key) => ({ Key })),
+              Objects: keys
+                .slice(i * 1000, (i + 1) * 1000)
+                .map((Key) => ({ Key })),
               Quiet: true,
             },
           }),
@@ -140,7 +142,8 @@ export class S3ObjectStore implements ObjectStore {
           ContentLength: size,
         }),
       );
-      if (!ETag) throw new Error(`missing ETag for part ${partNumber} of ${key}`);
+      if (!ETag)
+        throw new Error(`missing ETag for part ${partNumber} of ${key}`);
       return { partNumber, etag: ETag };
     },
     complete: async (key, uploadId, parts) => {

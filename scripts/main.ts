@@ -264,7 +264,9 @@ program
         ));
       }
       if (job.status !== "COMPLETED")
-        throw new Error(`R2 bucket cleanup failed for ${bucket}: ${job.status}`);
+        throw new Error(
+          `R2 bucket cleanup failed for ${bucket}: ${job.status}`,
+        );
       await buckets.delete(bucket, account);
     }
     console.log(`Destroyed ${tag}`);

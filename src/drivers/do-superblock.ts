@@ -3,11 +3,7 @@ import { constants } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { Permission } from "unix-permissions";
 import type { Inode, SuperBlock } from "./interface";
-import {
-  rethrow,
-  ConflictError,
-  InternalError,
-} from "./errors";
+import { rethrow, ConflictError, InternalError } from "./errors";
 import { createObjectStore, type ObjectStoreConfig } from "./object-store";
 
 const ROOT_INDEX = 0;
@@ -52,7 +48,9 @@ export class DurableObjectSuperBlock implements SuperBlock {
   ): Promise<{ inode: Extract<Inode, { kind: K }>; readonly version: number }> {
     try {
       const record = await this.state.allocate(kind, permission);
-      this.snapshot = this.snapshot?.then((rows) => rows.set(record.idx, record));
+      this.snapshot = this.snapshot?.then((rows) =>
+        rows.set(record.idx, record),
+      );
       return {
         inode: this.materialize(record) as Extract<Inode, { kind: K }>,
         version: record.version,
@@ -94,10 +92,14 @@ export class DurableObjectSuperBlock implements SuperBlock {
           permission: inode.permission,
           accessTime: inode.accessTime,
           modifiedTime: inode.modifiedTime,
-          xattrs: JSON.stringify(Object.fromEntries(inode.inodeOperations.listXAttr())),
+          xattrs: JSON.stringify(
+            Object.fromEntries(inode.inodeOperations.listXAttr()),
+          ),
           namespace:
             inode.kind === "dir"
-              ? JSON.stringify(Object.fromEntries(inode.namespaceOperations.list()))
+              ? JSON.stringify(
+                  Object.fromEntries(inode.namespaceOperations.list()),
+                )
               : null,
         })),
       );
@@ -133,7 +135,9 @@ export class DurableObjectSuperBlock implements SuperBlock {
       const key = `content/${record.idx}`;
       const ensureConfigured = async () => {
         const serialized = JSON.stringify(this.storeConfig);
-        if (DurableObjectSuperBlock.configuredStores.get(this.id) !== serialized) {
+        if (
+          DurableObjectSuperBlock.configuredStores.get(this.id) !== serialized
+        ) {
           await this.state.configure(this.storeConfig);
           DurableObjectSuperBlock.configuredStores.set(this.id, serialized);
         }
@@ -168,19 +172,25 @@ export class DurableObjectSuperBlock implements SuperBlock {
               const reset =
                 Boolean(flags & constants.O_TRUNC) ||
                 (offset === 0 &&
-                  (!this.store.multipart || size < this.store.multipart.minPartSize));
-              const { token, upload } = await this.state.beginMultipart(record.idx, {
-                size,
-                offset,
-                reset,
-              });
+                  (!this.store.multipart ||
+                    size < this.store.multipart.minPartSize));
+              const { token, upload } = await this.state.beginMultipart(
+                record.idx,
+                {
+                  size,
+                  offset,
+                  reset,
+                },
+              );
               let part;
               try {
                 if (!upload) {
                   await this.store.put(key, data, size);
                 } else {
                   if (!this.store.multipart)
-                    throw new InternalError(`multipart not supported for ${record.idx}`);
+                    throw new InternalError(
+                      `multipart not supported for ${record.idx}`,
+                    );
                   part = {
                     ...(await this.store.multipart.uploadPart(
                       key,
@@ -205,7 +215,9 @@ export class DurableObjectSuperBlock implements SuperBlock {
     }
 
     const namespace = new Map(
-      Object.entries(JSON.parse(record.namespace ?? "{}") as Record<string, number>),
+      Object.entries(
+        JSON.parse(record.namespace ?? "{}") as Record<string, number>,
+      ),
     );
     return {
       ...base,
@@ -260,7 +272,10 @@ export class DurableObjectSuperBlockState extends DurableObject {
           value TEXT NOT NULL
         )
       `);
-      if (sql.exec(`SELECT idx FROM inodes WHERE idx = ?`, ROOT_INDEX).toArray().length === 0) {
+      if (
+        sql.exec(`SELECT idx FROM inodes WHERE idx = ?`, ROOT_INDEX).toArray()
+          .length === 0
+      ) {
         const now = Date.now();
         sql.exec(
           `INSERT INTO inodes (idx, kind, size, permission, accessTime, modifiedTime, xattrs, namespace, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -289,11 +304,12 @@ export class DurableObjectSuperBlockState extends DurableObject {
       .toArray();
     if (!row) return null;
     const stored = JSON.parse(row.parts) as
-      | MultipartUpload["parts"]
-      | Pick<MultipartUpload, "partSize" | "parts">;
+      MultipartUpload["parts"] | Pick<MultipartUpload, "partSize" | "parts">;
     return {
       uploadId: row.uploadId,
-      partSize: Array.isArray(stored) ? (stored[0]?.size ?? 0) : stored.partSize,
+      partSize: Array.isArray(stored)
+        ? (stored[0]?.size ?? 0)
+        : stored.partSize,
       parts: Array.isArray(stored) ? stored : stored.parts,
     };
   }
@@ -333,7 +349,9 @@ export class DurableObjectSuperBlockState extends DurableObject {
   }
 
   getAll() {
-    return this.ctx.storage.sql.exec(`SELECT * FROM inodes`).toArray() as InodeRow[];
+    return this.ctx.storage.sql
+      .exec(`SELECT * FROM inodes`)
+      .toArray() as InodeRow[];
   }
 
   async beginMultipart(
@@ -363,10 +381,16 @@ export class DurableObjectSuperBlockState extends DurableObject {
       let upload = this.readMultipart(index);
       if (reset && upload) {
         await store.multipart?.abort(key, upload.uploadId).catch(() => {});
-        this.ctx.storage.sql.exec(`DELETE FROM multipart_uploads WHERE inode = ?`, index);
+        this.ctx.storage.sql.exec(
+          `DELETE FROM multipart_uploads WHERE inode = ?`,
+          index,
+        );
         upload = null;
       }
-      if (!store.multipart || (size < store.multipart.minPartSize && offset === 0))
+      if (
+        !store.multipart ||
+        (size < store.multipart.minPartSize && offset === 0)
+      )
         return { token, upload: null };
 
       if (offset === 0) {
@@ -383,7 +407,11 @@ export class DurableObjectSuperBlockState extends DurableObject {
             await store.multipart.abort(key, created.uploadId).catch(() => {});
         }
       } else {
-        for (let wait = 50, deadline = Date.now() + 10_000; !upload; wait = Math.min(wait * 2, 1000)) {
+        for (
+          let wait = 50, deadline = Date.now() + 10_000;
+          !upload;
+          wait = Math.min(wait * 2, 1000)
+        ) {
           if (Date.now() >= deadline)
             throw new InternalError(`multipart ${index} was not started`);
           await delay(wait);
@@ -412,7 +440,10 @@ export class DurableObjectSuperBlockState extends DurableObject {
           `UPDATE multipart_uploads SET parts = ? WHERE inode = ?`,
           JSON.stringify({
             partSize: upload.partSize,
-            parts: [...upload.parts.filter((p) => p.partNumber !== part.partNumber), part],
+            parts: [
+              ...upload.parts.filter((p) => p.partNumber !== part.partNumber),
+              part,
+            ],
           }),
           index,
         );
@@ -428,7 +459,9 @@ export class DurableObjectSuperBlockState extends DurableObject {
 
   async finishMultipart(index: number) {
     while (true) {
-      const pending = [...this.active.values()].filter((e) => e.index === index);
+      const pending = [...this.active.values()].filter(
+        (e) => e.index === index,
+      );
       if (pending.length === 0) break;
       await Promise.all(pending.map((e) => e.promise));
     }
@@ -461,7 +494,10 @@ export class DurableObjectSuperBlockState extends DurableObject {
         if ((await store.head(key))?.size !== size) throw err;
       }
     }
-    this.ctx.storage.sql.exec(`DELETE FROM multipart_uploads WHERE inode = ?`, index);
+    this.ctx.storage.sql.exec(
+      `DELETE FROM multipart_uploads WHERE inode = ?`,
+      index,
+    );
   }
 
   compareExchange(
@@ -472,7 +508,10 @@ export class DurableObjectSuperBlockState extends DurableObject {
       const { sql } = this.ctx.storage;
       for (const [index, version] of compare) {
         const [row] = sql
-          .exec<{ version: number }>(`SELECT version FROM inodes WHERE idx = ?`, index)
+          .exec<{ version: number }>(
+            `SELECT version FROM inodes WHERE idx = ?`,
+            index,
+          )
           .toArray();
         if (row?.version !== version)
           throw new ConflictError(`inode ${index} version conflict`);
@@ -532,7 +571,9 @@ export class DurableObjectSuperBlockState extends DurableObject {
           return upload
             ? store.multipart
                 ?.abort(`content/${idx}`, upload.uploadId)
-                .catch((err) => console.warn("Multipart cleanup failed", idx, err))
+                .catch((err) =>
+                  console.warn("Multipart cleanup failed", idx, err),
+                )
             : undefined;
         }),
       );
@@ -540,12 +581,17 @@ export class DurableObjectSuperBlockState extends DurableObject {
       for (let i = 0; i < garbage.length; i += 100) {
         const batch = garbage.slice(i, i + 100);
         const placeholders = batch.map(() => "?").join(",");
-        sql.exec(`DELETE FROM multipart_uploads WHERE inode IN (${placeholders})`, ...batch);
+        sql.exec(
+          `DELETE FROM multipart_uploads WHERE inode IN (${placeholders})`,
+          ...batch,
+        );
         sql.exec(`DELETE FROM inodes WHERE idx IN (${placeholders})`, ...batch);
       }
     }
 
-    for (const { inode } of sql.exec<{ inode: number }>(`SELECT inode FROM multipart_uploads`)) {
+    for (const { inode } of sql.exec<{ inode: number }>(
+      `SELECT inode FROM multipart_uploads`,
+    )) {
       if (
         reachable.has(inode) &&
         ![...this.active.values()].some((e) => e.index === inode)

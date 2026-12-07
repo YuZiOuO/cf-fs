@@ -144,8 +144,7 @@ class VfsResource implements Resource {
     );
   async getInternalMembers() {
     const names = await this.fs.readdir(this.path).catch((err) => {
-      if (err instanceof ENOENT)
-        throw new ResourceNotFoundError(err.message);
+      if (err instanceof ENOENT) throw new ResourceNotFoundError(err.message);
       if (err instanceof ENOTDIR)
         throw new MethodNotSupportedError(err.message);
       throw err;
@@ -257,10 +256,8 @@ class VfsResource implements Resource {
     } catch (err) {
       if (err instanceof ENOENT || err instanceof ENOTDIR)
         throw new ResourceTreeNotCompleteError(err.message);
-      if (err instanceof EEXIST)
-        throw new ResourceExistsError(err.message);
-      if (err instanceof EISDIR)
-        throw new ForbiddenError(err.message);
+      if (err instanceof EEXIST) throw new ResourceExistsError(err.message);
+      if (err instanceof EISDIR) throw new ForbiddenError(err.message);
       throw err;
     }
   }
@@ -493,10 +490,7 @@ class VfsResource implements Resource {
           if (!provisional) throw new ResourceNotFoundError(err.message);
           location = dirname(path);
           await fs.setXAttr(location, key, value).catch((err) => {
-            if (
-              err instanceof ENOENT ||
-              err instanceof ENOTDIR
-            )
+            if (err instanceof ENOENT || err instanceof ENOTDIR)
               throw new ResourceTreeNotCompleteError(err.message);
             throw err;
           });

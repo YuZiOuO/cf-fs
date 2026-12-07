@@ -33,13 +33,13 @@ export default new Hono<{ Bindings: CloudflareBindings }>()
     return next();
   })
   .all("*", (c) => {
-  const url = new URL(c.req.url);
-  const headers = new Headers(c.req.raw.headers);
-  headers.set("X-Forwarded-Proto", url.protocol.slice(0, -1));
-  headers.set("X-Forwarded-Host", url.host);
-  return bridge.fetch!(
-    new Request(c.req.raw, { headers }),
-    c.env,
-    c.executionCtx as ExecutionContext,
-  );
-});
+    const url = new URL(c.req.url);
+    const headers = new Headers(c.req.raw.headers);
+    headers.set("X-Forwarded-Proto", url.protocol.slice(0, -1));
+    headers.set("X-Forwarded-Host", url.host);
+    return bridge.fetch!(
+      new Request(c.req.raw, { headers }),
+      c.env,
+      c.executionCtx as ExecutionContext,
+    );
+  });

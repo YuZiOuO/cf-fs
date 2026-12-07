@@ -28,7 +28,10 @@ export class LockManager extends DurableObject {
 
   async alarm() {
     await this.ctx.storage.setAlarm(Date.now() + 24 * 60 * 60 * 1000);
-    this.ctx.storage.sql.exec("DELETE FROM inode_locks WHERE expires <= ?", Date.now());
+    this.ctx.storage.sql.exec(
+      "DELETE FROM inode_locks WHERE expires <= ?",
+      Date.now(),
+    );
   }
 
   tryLock(sbId: string, index: number, lockToken: string) {

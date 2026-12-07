@@ -18,7 +18,8 @@ export class R2ObjectStore implements ObjectStore {
 
   private get bucket() {
     const bucket = Reflect.get(env, this.binding) as R2Bucket | undefined;
-    if (!bucket) throw new InvalidConfigError(`missing R2 binding ${this.binding}`);
+    if (!bucket)
+      throw new InvalidConfigError(`missing R2 binding ${this.binding}`);
     return bucket;
   }
 
@@ -78,7 +79,9 @@ export class R2ObjectStore implements ObjectStore {
       return part;
     },
     complete: async (key, uploadId, parts) => {
-      await this.bucket.resumeMultipartUpload(key, uploadId).complete([...parts]);
+      await this.bucket
+        .resumeMultipartUpload(key, uploadId)
+        .complete([...parts]);
     },
     abort: async (key, uploadId) => {
       await this.bucket.resumeMultipartUpload(key, uploadId).abort();
