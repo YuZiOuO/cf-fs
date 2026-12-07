@@ -96,7 +96,7 @@ export const mounts = {
       .description(
         "Mount a managed R2 bucket (creates bucket and binding if needed)",
       )
-      .action(async (tag: string, path: string, name = "default") => {
+      .action(async (tag: string, path: string, name: string = "default") => {
         const ctx = context();
         const { cloudflare, account } = ctx;
         const worker = workerName(tag);

@@ -377,7 +377,9 @@ export class DurableObjectSuperBlockState extends DurableObject {
         .exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'store'`)
         .toArray();
       if (!meta) throw new InternalError("store not configured");
-      const store = createObjectStore(JSON.parse(meta.value));
+      const store = createObjectStore(
+        JSON.parse(meta.value) as ObjectStoreConfig,
+      );
       let upload = this.readMultipart(index);
       if (reset && upload) {
         await store.multipart?.abort(key, upload.uploadId).catch(() => {});
@@ -474,7 +476,9 @@ export class DurableObjectSuperBlockState extends DurableObject {
       .exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'store'`)
       .toArray();
     if (!meta) throw new InternalError("store not configured");
-    const store = createObjectStore(JSON.parse(meta.value));
+    const store = createObjectStore(
+      JSON.parse(meta.value) as ObjectStoreConfig,
+    );
     if (!store.multipart)
       throw new InternalError(`multipart not supported for ${index}`);
     const parts = [...upload.parts].sort((a, b) => a.partNumber - b.partNumber);
@@ -539,7 +543,9 @@ export class DurableObjectSuperBlockState extends DurableObject {
       .exec<{ value: string }>(`SELECT value FROM meta WHERE key = 'store'`)
       .toArray();
     if (!meta) return;
-    const store = createObjectStore(JSON.parse(meta.value));
+    const store = createObjectStore(
+      JSON.parse(meta.value) as ObjectStoreConfig,
+    );
     const reachable = new Set(
       sql
         .exec<{ idx: number }>(
@@ -566,15 +572,14 @@ export class DurableObjectSuperBlockState extends DurableObject {
 
     if (garbage.length > 0) {
       await Promise.all(
-        garbage.map((idx) => {
+        garbage.map(async (idx) => {
           const upload = this.readMultipart(idx);
-          return upload
-            ? store.multipart
-                ?.abort(`content/${idx}`, upload.uploadId)
-                .catch((err) =>
-                  console.warn("Multipart cleanup failed", idx, err),
-                )
-            : undefined;
+          if (upload)
+            await store.multipart
+              ?.abort(`content/${idx}`, upload.uploadId)
+              .catch((err) =>
+                console.warn("Multipart cleanup failed", idx, err),
+              );
         }),
       );
       await store.delete(garbage.map((idx) => `content/${idx}`));

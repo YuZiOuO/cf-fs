@@ -7,21 +7,22 @@ import type { MountRecord } from "./interface";
 export class MountManager extends DurableObject {
   constructor(ctx: DurableObjectState, env: CloudflareBindings) {
     super(ctx, env);
-    void this.ctx.blockConcurrencyWhile(async () => {
-      this.ctx.storage.sql.exec(`
-        CREATE TABLE IF NOT EXISTS mounts (
-          path TEXT PRIMARY KEY,
-          config TEXT NOT NULL
-        )
-      `);
-    });
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS mounts (
+        path TEXT PRIMARY KEY,
+        config TEXT NOT NULL
+      )
+    `);
   }
 
   list(): MountRecord[] {
     return this.ctx.storage.sql
       .exec<{ path: string; config: string }>("SELECT path, config FROM mounts")
       .toArray()
-      .map(({ path, config }) => ({ path, config: JSON.parse(config) }));
+      .map(({ path, config }) => ({
+        path,
+        config: JSON.parse(config) as MountConfig,
+      }));
   }
 
   mount(path: Dentry, config: MountConfig) {

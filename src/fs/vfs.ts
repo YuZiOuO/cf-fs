@@ -215,7 +215,8 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   }
 
   async umount2(path: Dentry, flags: 2) {
-    if (flags !== 2) throw new EINVAL(`unsupported umount2 flags ${flags}`);
+    if (flags !== 2)
+      throw new EINVAL(`unsupported umount2 flags ${String(flags)}`);
     try {
       await this.mountManager.umount(resolvePath("/", path));
     } catch (err) {
