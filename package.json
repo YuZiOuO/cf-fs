@@ -16,11 +16,18 @@
     "dist",
     "patches",
     "scripts",
+    "sdk",
     "src",
     "wrangler.jsonc"
   ],
   "bin": {
     "cf-fs": "scripts/main.ts"
+  },
+  "exports": {
+    ".": {
+      "types": "./sdk/index.ts",
+      "default": "./sdk/index.ts"
+    }
   },
   "scripts": {
     "dev": "wrangler dev",
