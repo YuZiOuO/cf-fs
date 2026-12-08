@@ -1,12 +1,12 @@
 import { BadRequestError, NotFoundError } from "cloudflare";
 import forge from "node-forge";
 import { createHash } from "node:crypto";
-import type { CfFsContext } from "./context";
+import type { Context } from "./context";
 import { CfFsError } from "./errors";
 import type { Certificate, DomainOperations } from "./types";
 
-export class DomainOps implements DomainOperations {
-  constructor(private readonly ctx: CfFsContext) {}
+export class Domains implements DomainOperations {
+  constructor(private readonly ctx: Context) {}
 
   async attach({
     tag,

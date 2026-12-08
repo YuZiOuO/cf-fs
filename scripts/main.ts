@@ -8,7 +8,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { CfFsClient } from "../sdk";
+import { CfFs } from "../sdk";
 
 const clientId = "71ae241f48b639966dc6f9a4ebe832c4";
 const credentialsDir = join(
@@ -34,7 +34,7 @@ const auth = createCliAuth({
 });
 
 const program = new Command("cf-fs");
-let client: CfFsClient | undefined;
+let client: CfFs | undefined;
 
 program.commandsGroup("Account:");
 
@@ -87,7 +87,7 @@ program
 
 program.hook("preAction", (_program, command) => {
   if (command.name() === "login" || command.name() === "logout") return;
-  client = new CfFsClient({
+  client = new CfFs({
     auth: async () => {
       let token: string;
       try {

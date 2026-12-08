@@ -3,14 +3,14 @@ import { hc } from "hono/client";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { MountsAppType } from "../src/apps/mounts";
-import type { CfFsContext } from "./context";
+import type { Context } from "./context";
 import { CfFsError } from "./errors";
 import type { Mount, MountOperations, MountOptions } from "./types";
 
 declare const Bun: { JSONC: { parse(text: string): unknown } };
 
-export class MountOps implements MountOperations {
-  constructor(private readonly ctx: CfFsContext) {}
+export class Mounts implements MountOperations {
+  constructor(private readonly ctx: Context) {}
 
   async list(tag: string): Promise<Mount[]> {
     const { client, bindings } = await this.instanceClient(tag);

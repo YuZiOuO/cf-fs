@@ -2,7 +2,7 @@ import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { setTimeout } from "node:timers/promises";
-import type { CfFsContext } from "./context";
+import type { Context } from "./context";
 import { CfFsError } from "./errors";
 import type { DeployOptions, Instance, InstanceOperations } from "./types";
 
@@ -11,8 +11,8 @@ declare const Bun: { JSONC: { parse(text: string): unknown } };
 const marker = "cf-fs-managed";
 const tagPrefix = "cf-fs-instance:";
 
-export class InstanceOps implements InstanceOperations {
-  constructor(private readonly ctx: CfFsContext) {}
+export class Instances implements InstanceOperations {
+  constructor(private readonly ctx: Context) {}
 
   async list(): Promise<Instance[]> {
     const cloudflare = await this.ctx.cfClient();

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { ClientOptions } from "./types";
 
-export class CfFsContext {
+export class Context {
   readonly options: ClientOptions;
 
   constructor(options: ClientOptions) {
