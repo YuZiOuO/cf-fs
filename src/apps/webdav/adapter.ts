@@ -58,6 +58,7 @@ export class VfsAdapter implements Adapter {
   constructor(
     readonly fs: VirtualFileSystem["userOperations"],
     readonly request: Request,
+    readonly requestBody?: ReadableStream<Uint8Array> | null,
   ) {
     this.propfindXAttrs =
       request.method === "PROPFIND"
@@ -169,7 +170,16 @@ class VfsResource implements Resource {
           throw new MethodNotSupportedError(err.message);
         throw err;
       });
-    return Readable.from(stream ?? [], { objectMode: false });
+    // Keep the native body unlocked until a Node consumer actually reads it.
+    return Object.assign(
+      Readable.from(
+        (async function* () {
+          yield* stream ?? [];
+        })(),
+        { objectMode: false },
+      ),
+      { __webBody: stream },
+    );
   }
 
   async setStream(input: Readable) {
@@ -183,7 +193,8 @@ class VfsResource implements Resource {
     await this.fs
       .splice(
         this.path,
-        Readable.toWeb(input) as unknown as ReadableStream<Uint8Array>,
+        (this.adapter.requestBody ??
+          Readable.toWeb(input)) as unknown as ReadableStream<Uint8Array>,
         size,
         0,
         constants.O_TRUNC,
