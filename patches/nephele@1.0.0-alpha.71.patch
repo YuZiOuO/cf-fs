@@ -48,31 +48,23 @@ diff --git a/dist/Methods/GET_HEAD.js b/dist/Methods/GET_HEAD.js
 index b38fd0359d76b3fbdf5f3b1f4e03ad0fd06e26..3f4a4a0e70f0f07e54a34c9ea9bfa64a6b0bb8 100644
 --- a/dist/Methods/GET_HEAD.js
 +++ b/dist/Methods/GET_HEAD.js
-@@ -145,7 +145,12 @@ export class GET_HEAD extends Method {
+@@ -145,7 +145,8 @@ export class GET_HEAD extends Method {
                  if (stream.errored) {
                      throw stream.errored;
                  }
 -                await pipeline(stream, response);
-+                if (stream.__webBody) {
-+                    response.__webBody = stream.__webBody;
-+                }
-+                else {
-+                    await pipeline(stream, response);
-+                }
++                if (stream.__webBody) response.__webBody = stream.__webBody;
++                else await pipeline(stream, response);
              }
              else {
                  const boundary = uuid();
-@@ -218,7 +223,12 @@ export class GET_HEAD extends Method {
+@@ -218,7 +219,8 @@ export class GET_HEAD extends Method {
                      if (stream.errored) {
                          throw stream.errored;
                      }
 -                    await pipeline(stream, response);
-+                    if (stream.__webBody) {
-+                        response.__webBody = stream.__webBody;
-+                    }
-+                    else {
-+                        await pipeline(stream, response);
-+                    }
++                    if (stream.__webBody) response.__webBody = stream.__webBody;
++                    else await pipeline(stream, response);
                  }
                  else {
                      response.set({
