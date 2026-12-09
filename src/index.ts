@@ -5,6 +5,7 @@ import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { createHash } from "node:crypto";
 import webdav from "./apps/webdav";
 import browser from "./apps/browser";
+import download from "./apps/download";
 import multipart from "./apps/multipart";
 import mounts from "./apps/mounts";
 
@@ -37,6 +38,7 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
   .route("/__cf_fs/mounts", mounts)
   .use("*", some(rootAuth, mtlsAuth, passwordAuth))
   .route("/__cf_fs/multipart", multipart)
+  .route("/", download)
   .route("/", browser)
   .route("/", webdav);
 
