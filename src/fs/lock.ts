@@ -8,10 +8,6 @@ export class LockManager extends DurableObject {
     super(ctx, env);
     void this.ctx.blockConcurrencyWhile(async () => {
       const { sql } = this.ctx.storage;
-      const columns = sql.exec("PRAGMA table_info(inode_locks)").toArray();
-      if (columns.length > 0 && !columns.some(({ name }) => name === "sbId")) {
-        sql.exec("DROP TABLE inode_locks");
-      }
       sql.exec(`
         CREATE TABLE IF NOT EXISTS inode_locks (
           sbId TEXT NOT NULL,
