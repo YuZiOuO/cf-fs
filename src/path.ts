@@ -1,6 +1,6 @@
-import { normalize } from "node:path/posix";
+import { normalize, relative } from "node:path/posix";
 
-export const decodePath = (pathname: string): string => {
+export const decodePath = (pathname: string) => {
   const decodedPath = decodeURIComponent(pathname);
   if (decodedPath.includes("\0") || decodedPath.split("/").includes(".."))
     throw new Error("Invalid path");
@@ -15,3 +15,8 @@ export const toHref = (path: string, directory = false) =>
         .split("/")
         .map(encodeURIComponent)
         .join("/")}${directory ? "/" : ""}`;
+
+export const isWithin = (path: string, parent: string) => {
+  const rel = relative(parent, path);
+  return rel !== ".." && !rel.startsWith("../");
+};

@@ -22,11 +22,13 @@ import {
   type User,
 } from "nephele";
 import {
-  AlreadyExistsError,
-  DirectoryNotEmptyError,
-  IsDirectoryError,
-  NotDirectoryError,
-  NotFoundError,
+  EEXIST,
+  EBUSY,
+  EXDEV,
+  ENOTEMPTY,
+  EISDIR,
+  ENOTDIR,
+  ENOENT,
   type VirtualFileSystem,
 } from "../../fs";
 import type { Stat } from "../../fs/interface";
@@ -56,6 +58,7 @@ export class VfsAdapter implements Adapter {
   constructor(
     readonly fs: VirtualFileSystem["userOperations"],
     readonly request: Request,
+    readonly requestBody?: ReadableStream<Uint8Array> | null,
   ) {
     this.propfindXAttrs =
       request.method === "PROPFIND"
@@ -117,7 +120,7 @@ class VfsResource implements Resource {
 
   async stat() {
     return (this.snapshot ??= await this.fs.stat(this.path).catch((err) => {
-      if (err instanceof NotFoundError || err instanceof NotDirectoryError)
+      if (err instanceof ENOENT || err instanceof ENOTDIR)
         throw new ResourceNotFoundError(err.message);
       throw err;
     }));
@@ -141,10 +144,9 @@ class VfsResource implements Resource {
       this.snapshot ? this.snapshot.kind === "dir" : this.collection,
     );
   async getInternalMembers() {
-    const names = await this.fs.list(this.path).catch((err) => {
-      if (err instanceof NotFoundError)
-        throw new ResourceNotFoundError(err.message);
-      if (err instanceof NotDirectoryError)
+    const names = await this.fs.readdir(this.path).catch((err) => {
+      if (err instanceof ENOENT) throw new ResourceNotFoundError(err.message);
+      if (err instanceof ENOTDIR)
         throw new MethodNotSupportedError(err.message);
       throw err;
     });
@@ -160,15 +162,24 @@ class VfsResource implements Resource {
 
   async getStream(range?: { start: number; end: number }) {
     const stream = await this.fs
-      .read(this.path, range?.start, range && range.end - range.start + 1)
+      .pread(this.path, range?.start, range && range.end - range.start + 1)
       .catch((err) => {
-        if (err instanceof NotFoundError || err instanceof NotDirectoryError)
+        if (err instanceof ENOENT || err instanceof ENOTDIR)
           throw new ResourceNotFoundError(err.message);
-        if (err instanceof IsDirectoryError)
+        if (err instanceof EISDIR)
           throw new MethodNotSupportedError(err.message);
         throw err;
       });
-    return Readable.from(stream ?? [], { objectMode: false });
+    // Keep the native body unlocked until a Node consumer actually reads it.
+    return Object.assign(
+      Readable.from(
+        (async function* () {
+          yield* stream ?? [];
+        })(),
+        { objectMode: false },
+      ),
+      { __webBody: stream },
+    );
   }
 
   async setStream(input: Readable) {
@@ -182,15 +193,16 @@ class VfsResource implements Resource {
     await this.fs
       .splice(
         this.path,
-        Readable.toWeb(input) as unknown as ReadableStream<Uint8Array>,
+        (this.adapter.requestBody ??
+          Readable.toWeb(input)) as unknown as ReadableStream<Uint8Array>,
         size,
         0,
         constants.O_TRUNC,
       )
       .catch((err) => {
-        if (err instanceof NotFoundError || err instanceof NotDirectoryError)
+        if (err instanceof ENOENT || err instanceof ENOTDIR)
           throw new ResourceTreeNotCompleteError(err.message);
-        if (err instanceof IsDirectoryError)
+        if (err instanceof EISDIR)
           throw new MethodNotSupportedError(err.message);
         throw err;
       });
@@ -209,9 +221,9 @@ class VfsResource implements Resource {
           constants.O_TRUNC,
         );
     } catch (err) {
-      if (err instanceof NotFoundError || err instanceof NotDirectoryError)
+      if (err instanceof ENOENT || err instanceof ENOTDIR)
         throw new ResourceTreeNotCompleteError(err.message);
-      if (err instanceof AlreadyExistsError || err instanceof IsDirectoryError)
+      if (err instanceof EEXIST || err instanceof EISDIR)
         throw new ResourceExistsError(err.message);
       throw err;
     }
@@ -223,9 +235,9 @@ class VfsResource implements Resource {
     try {
       await this.fs.remove(this.path);
     } catch (err) {
-      if (err instanceof NotFoundError || err instanceof NotDirectoryError)
+      if (err instanceof ENOENT || err instanceof ENOTDIR)
         throw new ResourceNotFoundError(err.message);
-      if (err instanceof DirectoryNotEmptyError)
+      if (err instanceof ENOTEMPTY || err instanceof EBUSY)
         throw new ForbiddenError(err.message);
       throw err;
     }
@@ -237,8 +249,8 @@ class VfsResource implements Resource {
       if (await this.isCollection()) {
         await this.fs.mkdir(path);
       } else {
-        const input = await this.fs.read(this.path).catch((err) => {
-          if (err instanceof NotFoundError || err instanceof NotDirectoryError)
+        const input = await this.fs.pread(this.path).catch((err) => {
+          if (err instanceof ENOENT || err instanceof ENOTDIR)
             throw new ResourceNotFoundError(err.message);
           throw err;
         });
@@ -253,12 +265,10 @@ class VfsResource implements Resource {
       const props = await this.fs.getXAttr(this.path, propertiesKey);
       if (props !== null) await this.fs.setXAttr(path, propertiesKey, props);
     } catch (err) {
-      if (err instanceof NotFoundError || err instanceof NotDirectoryError)
+      if (err instanceof ENOENT || err instanceof ENOTDIR)
         throw new ResourceTreeNotCompleteError(err.message);
-      if (err instanceof AlreadyExistsError)
-        throw new ResourceExistsError(err.message);
-      if (err instanceof IsDirectoryError)
-        throw new ForbiddenError(err.message);
+      if (err instanceof EEXIST) throw new ResourceExistsError(err.message);
+      if (err instanceof EISDIR) throw new ForbiddenError(err.message);
       throw err;
     }
   }
@@ -269,12 +279,14 @@ class VfsResource implements Resource {
     try {
       await this.fs.rename(this.path, path);
     } catch (err) {
-      if (err instanceof NotFoundError)
+      if (err instanceof ENOENT)
         throw new ResourceTreeNotCompleteError(err.message);
       if (
-        err instanceof NotDirectoryError ||
-        err instanceof IsDirectoryError ||
-        err instanceof DirectoryNotEmptyError
+        err instanceof ENOTDIR ||
+        err instanceof EISDIR ||
+        err instanceof ENOTEMPTY ||
+        err instanceof EBUSY ||
+        err instanceof EXDEV
       )
         throw new ForbiddenError(err.message);
       throw err;
@@ -299,7 +311,7 @@ class VfsResource implements Resource {
           ?.then((values) => values[propertiesKey]) ??
         this.fs.getXAttr(this.path, propertiesKey)
       ).catch((err) => {
-        if (err instanceof NotFoundError || err instanceof NotDirectoryError)
+        if (err instanceof ENOENT || err instanceof ENOTDIR)
           throw new ResourceNotFoundError(err.message);
         throw err;
       });
@@ -371,7 +383,7 @@ class VfsResource implements Resource {
         }
       } catch (err) {
         const error =
-          err instanceof NotFoundError || err instanceof NotDirectoryError
+          err instanceof ENOENT || err instanceof ENOTDIR
             ? new ResourceNotFoundError(err.message)
             : err;
         if (!(error instanceof ResourceNotFoundError)) throw error;
@@ -425,10 +437,10 @@ class VfsResource implements Resource {
     const listXAttrs = (path: string) =>
       this.adapter.readPropfindXAttrs(path) ?? this.fs.listXAttrs(path);
     const attributes = await listXAttrs(this.path).catch((err) => {
-      if (!(err instanceof NotFoundError)) throw err;
+      if (!(err instanceof ENOENT)) throw err;
       location = dirname(this.path);
       return listXAttrs(location).catch((err) => {
-        if (err instanceof NotFoundError) return {};
+        if (err instanceof ENOENT) return {};
         throw err;
       });
     });
@@ -485,14 +497,11 @@ class VfsResource implements Resource {
         try {
           await fs.setXAttr(path, key, value);
         } catch (err) {
-          if (!(err instanceof NotFoundError)) throw err;
+          if (!(err instanceof ENOENT)) throw err;
           if (!provisional) throw new ResourceNotFoundError(err.message);
           location = dirname(path);
           await fs.setXAttr(location, key, value).catch((err) => {
-            if (
-              err instanceof NotFoundError ||
-              err instanceof NotDirectoryError
-            )
+            if (err instanceof ENOENT || err instanceof ENOTDIR)
               throw new ResourceTreeNotCompleteError(err.message);
             throw err;
           });
@@ -511,7 +520,7 @@ class VfsResource implements Resource {
 
   private deleteLock = (path: string, token: string) =>
     this.fs.setXAttr(path, lockPrefix + token, "").catch((err) => {
-      if (err instanceof NotFoundError || err instanceof NotDirectoryError)
+      if (err instanceof ENOENT || err instanceof ENOTDIR)
         throw new ResourceNotFoundError(err.message);
       throw err;
     });

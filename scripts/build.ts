@@ -8,13 +8,17 @@ declare const Bun: {
 };
 
 const { outputs } = await Bun.build({
-  entrypoints: ["src/apps/browser/upload.ts"],
+  entrypoints: ["src/apps/browser/upload.ts", "src/apps/browser/download.ts"],
   target: "browser",
   minify: true,
 });
 await Bun.write(
   ".wrangler/upload.ts",
   `export default ${JSON.stringify(await outputs[0].text())};\n`,
+);
+await Bun.write(
+  ".wrangler/download.ts",
+  `export default ${JSON.stringify(await outputs[1].text())};\n`,
 );
 
 export {};
