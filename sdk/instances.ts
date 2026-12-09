@@ -15,8 +15,7 @@ export class Instances implements InstanceOperations {
   constructor(private readonly ctx: Context) {}
 
   async list(): Promise<Instance[]> {
-    const cloudflare = await this.ctx.cfClient();
-    const account = await this.ctx.cfAccount();
+    const { cloudflare, account } = await this.ctx.cf();
     const { scripts, subdomains, domains } = cloudflare.workers;
     const { result } = await scripts.list({
       ...account,
@@ -48,8 +47,7 @@ export class Instances implements InstanceOperations {
   }
 
   async deploy({ tag, username, password }: DeployOptions): Promise<Instance> {
-    const cloudflare = await this.ctx.cfClient();
-    const account = await this.ctx.cfAccount();
+    const { cloudflare, account } = await this.ctx.cf();
     const { scripts } = cloudflare.workers;
     const worker = this.ctx.util().workerName(tag);
     const { result } = await scripts.list(account);
@@ -139,8 +137,7 @@ export class Instances implements InstanceOperations {
   }
 
   async destroy(tag: string): Promise<void> {
-    const cloudflare = await this.ctx.cfClient();
-    const account = await this.ctx.cfAccount();
+    const { cloudflare, account } = await this.ctx.cf();
     const { scripts } = cloudflare.workers;
     const { buckets } = cloudflare.r2;
     const worker = this.ctx.util().workerName(tag);

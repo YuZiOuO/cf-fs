@@ -10,21 +10,19 @@ export class Context {
     this.options = options;
   }
 
-  async cfClient(): Promise<Cloudflare> {
-    const { token } = await this.options.auth();
-    return new Cloudflare({
-      apiToken: token,
-      apiKey: null,
-      apiEmail: null,
-      userServiceKey: null,
-      baseURL: "https://api.cloudflare.com/client/v4",
-      maxRetries: 0,
-    });
-  }
-
-  async cfAccount(): Promise<{ account_id: string }> {
-    const { accountId } = await this.options.auth();
-    return { account_id: accountId };
+  async cf() {
+    const { token, accountId } = await this.options.auth();
+    return {
+      cloudflare: new Cloudflare({
+        apiToken: token,
+        apiKey: null,
+        apiEmail: null,
+        userServiceKey: null,
+        baseURL: "https://api.cloudflare.com/client/v4",
+        maxRetries: 0,
+      }),
+      account: { account_id: accountId },
+    };
   }
 
   util() {

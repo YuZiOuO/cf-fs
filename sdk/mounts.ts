@@ -44,11 +44,10 @@ export class Mounts implements MountOperations {
   }
 
   async mount(options: MountOptions): Promise<Mount> {
-    const cloudflare = await this.ctx.cfClient();
-    const account = await this.ctx.cfAccount();
+    const { cloudflare, account } = await this.ctx.cf();
     const { client, bindings, worker } = await this.instanceClient(
       options.tag,
-      cloudflare,
+      { cloudflare, account },
     );
 
     if (options.type === "r2") {
@@ -135,9 +134,11 @@ export class Mounts implements MountOperations {
     await client.index.$delete({ query: { path } });
   }
 
-  private async instanceClient(tag: string, cf?: Cloudflare) {
-    const cloudflare = cf ?? (await this.ctx.cfClient());
-    const account = await this.ctx.cfAccount();
+  private async instanceClient(
+    tag: string,
+    cf?: { cloudflare: Cloudflare; account: { account_id: string } },
+  ) {
+    const { cloudflare, account } = cf ?? (await this.ctx.cf());
     const worker = this.ctx.util().workerName(tag);
     const { bindings = [] } =
       await cloudflare.workers.scripts.scriptAndVersionSettings.get(

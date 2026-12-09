@@ -1,4 +1,5 @@
 import { BadRequestError, NotFoundError } from "cloudflare";
+import type Cloudflare from "cloudflare";
 import forge from "node-forge";
 import { createHash } from "node:crypto";
 import type { Context } from "./context";
@@ -16,8 +17,7 @@ export class Domains implements DomainOperations {
     hostname: string;
   }): Promise<{ url: string }> {
     const hostname = requestedHostname.toLowerCase();
-    const cloudflare = await this.ctx.cfClient();
-    const account = await this.ctx.cfAccount();
+    const { cloudflare, account } = await this.ctx.cf();
     const { domains } = cloudflare.workers;
     const service = this.ctx.util().workerName(tag);
     const {
@@ -25,7 +25,7 @@ export class Domains implements DomainOperations {
     } = await domains.list({ ...account, hostname });
     const zone = bound
       ? { zone_id: bound.zone_id }
-      : await this.findZone(hostname);
+      : await this.findZone(hostname, { cloudflare, account });
     const {
       certificateAuthorities: { hostnameAssociations },
     } = cloudflare;
@@ -56,8 +56,7 @@ export class Domains implements DomainOperations {
     hostname: string;
   }): Promise<void> {
     const hostname = requestedHostname.toLowerCase();
-    const cloudflare = await this.ctx.cfClient();
-    const account = await this.ctx.cfAccount();
+    const { cloudflare, account } = await this.ctx.cf();
     const {
       result: [bound],
     } = await cloudflare.workers.domains.list({ ...account, hostname });
@@ -71,8 +70,8 @@ export class Domains implements DomainOperations {
     hostname: string;
   }): Promise<{ certificateId: string; pfx: Uint8Array }> {
     const hostname = requestedHostname.toLowerCase();
-    const cloudflare = await this.ctx.cfClient();
-    const zone = await this.findZone(hostname);
+    const { cloudflare, account } = await this.ctx.cf();
+    const zone = await this.findZone(hostname, { cloudflare, account });
     const issuer = cloudflare.clientCertificates;
 
     const { publicKey, privateKey } = forge.pki.rsa.generateKeyPair(2048);
@@ -112,8 +111,8 @@ export class Domains implements DomainOperations {
     hostname: string;
   }): Promise<Certificate[]> {
     const hostname = requestedHostname.toLowerCase();
-    const cloudflare = await this.ctx.cfClient();
-    const zone = await this.findZone(hostname);
+    const { cloudflare, account } = await this.ctx.cf();
+    const zone = await this.findZone(hostname, { cloudflare, account });
     const commonName = this.clientCommonName(hostname);
     const certificates: Certificate[] = [];
     for await (const certificate of cloudflare.clientCertificates.list({
@@ -138,8 +137,8 @@ export class Domains implements DomainOperations {
     certificateId: string;
   }): Promise<void> {
     const hostname = requestedHostname.toLowerCase();
-    const cloudflare = await this.ctx.cfClient();
-    const zone = await this.findZone(hostname);
+    const { cloudflare, account } = await this.ctx.cf();
+    const zone = await this.findZone(hostname, { cloudflare, account });
     const issuer = cloudflare.clientCertificates;
     const certificate = await issuer
       .get(certificateId, zone)
@@ -172,12 +171,13 @@ export class Domains implements DomainOperations {
     await issuer.delete(certificateId, zone);
   }
 
-  private async findZone(hostname: string) {
-    const cloudflare = await this.ctx.cfClient();
-    const { account_id } = await this.ctx.cfAccount();
+  private async findZone(
+    hostname: string,
+    { cloudflare, account }: { cloudflare: Cloudflare; account: { account_id: string } },
+  ) {
     let match;
     for await (const zone of cloudflare.zones.list({
-      account: { id: account_id },
+      account: { id: account.account_id },
       status: "active",
     })) {
       if (
