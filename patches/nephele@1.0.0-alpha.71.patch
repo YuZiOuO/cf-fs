@@ -44,6 +44,38 @@ index 35d8855a670b0b730dae4bcdee9ba1580ebab0a7..22208a918b4ca58c01710e60288113b5
                  if (code === 500 && error) {
                      if (error?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
                          response.locals.debug('Stream Ended Early: %s', error.message);
+diff --git a/dist/Methods/GET_HEAD.js b/dist/Methods/GET_HEAD.js
+index b38fd0359d76b3fbdf5f3b1f4e03ad0fd06e26..3f4a4a0e70f0f07e54a34c9ea9bfa64a6b0bb8 100644
+--- a/dist/Methods/GET_HEAD.js
++++ b/dist/Methods/GET_HEAD.js
+@@ -145,7 +145,12 @@ export class GET_HEAD extends Method {
+                 if (stream.errored) {
+                     throw stream.errored;
+                 }
+-                await pipeline(stream, response);
++                if (stream.__webBody) {
++                    response.__webBody = stream.__webBody;
++                }
++                else {
++                    await pipeline(stream, response);
++                }
+             }
+             else {
+                 const boundary = uuid();
+@@ -218,7 +223,12 @@ export class GET_HEAD extends Method {
+                     if (stream.errored) {
+                         throw stream.errored;
+                     }
+-                    await pipeline(stream, response);
++                    if (stream.__webBody) {
++                        response.__webBody = stream.__webBody;
++                    }
++                    else {
++                        await pipeline(stream, response);
++                    }
+                 }
+                 else {
+                     response.set({
 diff --git a/dist/Methods/Method.js b/dist/Methods/Method.js
 index b9ac0be03acc43e6608faf48824c15a9c2ceeaa0..9365acca1a415305bb5b5e5f5f07fec015743fbd 100644
 --- a/dist/Methods/Method.js

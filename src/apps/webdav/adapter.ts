@@ -160,7 +160,7 @@ class VfsResource implements Resource {
   }
 
   async getStream(range?: { start: number; end: number }) {
-    const stream = await this.fs
+    const web = await this.fs
       .pread(this.path, range?.start, range && range.end - range.start + 1)
       .catch((err) => {
         if (err instanceof ENOENT || err instanceof ENOTDIR)
@@ -169,7 +169,23 @@ class VfsResource implements Resource {
           throw new MethodNotSupportedError(err.message);
         throw err;
       });
-    return Readable.from(stream ?? [], { objectMode: false });
+    // Keep the original web stream: the fetch-native entry bypasses the Node
+    // stream round-trip, which costs ~13 ms/MiB on Workers. GET_HEAD's patched
+    // fast path hands it straight to the response, so the Node wrapper must
+    // stay lazy: Readable.from(web) locks the web stream immediately. The
+    // generator only touches it if a Node-side consumer (multipart ranges)
+    // actually reads.
+    if (web) {
+      const stream = Readable.from(
+        (async function* () {
+          yield* web;
+        })(),
+        { objectMode: false },
+      );
+      (stream as Readable & { __webBody?: unknown }).__webBody = web;
+      return stream;
+    }
+    return Readable.from([], { objectMode: false });
   }
 
   async setStream(input: Readable) {
@@ -183,7 +199,10 @@ class VfsResource implements Resource {
     await this.fs
       .splice(
         this.path,
-        Readable.toWeb(input) as unknown as ReadableStream<Uint8Array>,
+        ((this.adapter.request as typeof this.adapter.request & {
+          __webBody?: ReadableStream<Uint8Array>;
+        }).__webBody ??
+          Readable.toWeb(input)) as ReadableStream<Uint8Array>,
         size,
         0,
         constants.O_TRUNC,
