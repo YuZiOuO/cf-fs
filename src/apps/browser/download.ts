@@ -64,10 +64,20 @@ for (const link of document.querySelectorAll('a[href$="?download"]')) {
           acceptRangeIsKnown: true,
           defaultFetchDownloadInfo: { acceptRange: true, length: size },
         });
+        if (signal.aborted) {
+          await downloader.close();
+          return;
+        }
+        signal.addEventListener(
+          "abort",
+          () => void downloader.close().catch(() => {}),
+          { once: true },
+        );
         downloader.on("progress", (s) => {
           button.textContent = `${Math.floor(s.percentage)}%`;
         });
         await downloader.download();
+        if (signal.aborted) return;
         const blobUrl = downloader.writeStream.resultAsBlobURL();
         const a = document.createElement("a");
         a.href = blobUrl;

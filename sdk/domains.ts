@@ -173,7 +173,10 @@ export class Domains implements DomainOperations {
 
   private async findZone(
     hostname: string,
-    { cloudflare, account }: { cloudflare: Cloudflare; account: { account_id: string } },
+    {
+      cloudflare,
+      account,
+    }: { cloudflare: Cloudflare; account: { account_id: string } },
   ) {
     let match;
     for await (const zone of cloudflare.zones.list({
