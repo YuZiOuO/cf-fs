@@ -1,28 +1,16 @@
 #!/usr/bin/env bun
 
-import Cloudflare from "cloudflare";
-import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { CliAuthError, createCliAuth, fileLock, fileStorage } from "cli-auth";
 import { Command } from "commander";
-import { createHash, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import Cloudflare from "cloudflare";
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { setTimeout } from "node:timers/promises";
-import { domains } from "./domains";
-import { mounts } from "./mounts";
-
-declare const Bun: { JSONC: { parse(text: string): unknown } };
-
-let account: { account_id: string };
-let cloudflare: Cloudflare;
-const marker = "cf-fs-managed";
-const tagPrefix = "cf-fs-instance:";
-const workerName = (tag: string) =>
-  `cf-fs-${createHash("sha256").update(tag).digest("hex").slice(0, 32)}`;
+import { createInterface } from "node:readline/promises";
+import { CfFs } from "../sdk";
 
 const clientId = "71ae241f48b639966dc6f9a4ebe832c4";
-const program = new Command("cf-fs");
 const credentialsDir = join(
   process.env.XDG_CONFIG_HOME || join(homedir(), ".config"),
   "cf-fs",
@@ -45,17 +33,47 @@ const auth = createCliAuth({
   ),
 });
 
+const program = new Command("cf-fs");
+let client: CfFs | undefined;
+
 program.commandsGroup("Account:");
 
 program
   .command("login")
   .description("Log in through Cloudflare OAuth")
-  .action(async (_options, command: Command) => {
+  .action(async () => {
     await auth.login({
       onAuthorization: (url) =>
         console.log(`Open this URL in your browser:\n${url}`),
     });
-    await connect(command);
+    const cloudflare = new Cloudflare({
+      apiToken: await auth.getToken(),
+      apiKey: null,
+      apiEmail: null,
+      userServiceKey: null,
+      baseURL: "https://api.cloudflare.com/client/v4",
+      maxRetries: 0,
+    });
+    const accounts = await Array.fromAsync(cloudflare.accounts.list());
+    if (accounts.length === 0)
+      throw new Error("The authorized user has no Cloudflare accounts.");
+    let index = 0;
+    if (accounts.length > 1) {
+      const terminal = createInterface({
+        input: process.stdin,
+        output: process.stdout,
+      });
+      console.log("Select a Cloudflare account:");
+      for (const [i, { name, id }] of accounts.entries())
+        console.log(`  ${i + 1}) ${name} (${id})`);
+      index =
+        Number(await terminal.question(`Account [1-${accounts.length}]: `)) - 1;
+      terminal.close();
+      if (!(index in accounts)) throw new Error("Invalid account selection.");
+    }
+    await writeFile(join(credentialsDir, "account"), accounts[index].id, {
+      mode: 0o600,
+    });
     console.log("Logged in to Cloudflare.");
   });
 
@@ -67,34 +85,30 @@ program
     console.log("Logged out of Cloudflare.");
   });
 
-async function connect(command: Command) {
-  try {
-    cloudflare = new Cloudflare({
-      apiToken: await auth.getToken(),
-      apiKey: null,
-      apiEmail: null,
-      userServiceKey: null,
-      baseURL: "https://api.cloudflare.com/client/v4",
-      maxRetries: 0,
-    });
-  } catch (error) {
-    if (error instanceof CliAuthError && error.code === "token.refresh_failed")
-      command.error("Run `cf-fs login` to authorize access to Cloudflare.");
-    throw error;
-  }
-  const {
-    result: [first, second],
-  } = await cloudflare.accounts.list({ per_page: 2 });
-  if (!first || second)
-    command.error(
-      "Could not determine your Cloudflare account. Run `cf-fs login` again.",
-    );
-  account = { account_id: first.id };
-}
-
-program.hook("preAction", async (_program, command) => {
-  if (command.name() !== "login" && command.name() !== "logout")
-    await connect(command);
+program.hook("preAction", (_program, command) => {
+  if (command.name() === "login" || command.name() === "logout") return;
+  client = new CfFs({
+    auth: async () => {
+      let token: string;
+      try {
+        token = await auth.getToken();
+      } catch (error) {
+        if (
+          error instanceof CliAuthError &&
+          error.code === "token.refresh_failed"
+        )
+          command.error("Run `cf-fs login` to authorize access to Cloudflare.");
+        throw error;
+      }
+      const accountId = await readFile(
+        join(credentialsDir, "account"),
+        "utf8",
+      ).catch(() => {
+        throw new Error("No account selected. Run `cf-fs login` again.");
+      });
+      return { accountId, token };
+    },
+  });
 });
 
 program.commandsGroup("Instances:");
@@ -103,35 +117,14 @@ program
   .command("list")
   .description("List managed instances and their URLs and custom domains")
   .action(async () => {
-    const { scripts, subdomains, domains } = cloudflare.workers;
-    const { result } = await scripts.list({
-      ...account,
-      tags: `${marker}:yes`,
-    });
-    const instances = result.flatMap(({ id, tags }) => {
-      const tag = tags
-        ?.find((tag) => tag.startsWith(tagPrefix))
-        ?.slice(tagPrefix.length);
-      return tag && id === workerName(tag) ? [{ id, tag }] : [];
-    });
+    const instances = await client!.instances.list();
     if (instances.length === 0) {
       console.log("No managed instances found.");
       return;
     }
-
-    const [{ subdomain }, { result: bindings }] = await Promise.all([
-      subdomains.get(account),
-      domains.list(account),
-    ]);
-    const domainsByWorker = Map.groupBy(bindings, ({ service }) => service);
     console.log("TAG\tURL\tCUSTOM_DOMAINS");
-    for (const { id, tag } of instances) {
-      const hostnames = domainsByWorker
-        .get(id)
-        ?.map(({ hostname }) => hostname);
-      console.log(
-        `${tag}\thttps://${id}.${subdomain}.workers.dev\t${hostnames?.join(",") ?? ""}`,
-      );
+    for (const { tag, url, customDomains } of instances) {
+      console.log(`${tag}\t${url}\t${customDomains.join(",")}`);
     }
   });
 
@@ -139,149 +132,164 @@ program
   .command("deploy <tag> <username> <password>")
   .description("Create or update an instance with the current CLI version")
   .action(async (tag: string, username: string, password: string) => {
-    const { scripts } = cloudflare.workers;
-    const worker = workerName(tag);
-    const { result } = await scripts.list(account);
-    const exists = result.some(({ id }) => id === worker);
-    const existingBindings = exists
-      ? ((await scripts.scriptAndVersionSettings.get(worker, account))
-          .bindings ?? [])
-      : [];
-    const existingR2Bindings = existingBindings.flatMap((b) =>
-      b.type === "r2_bucket"
-        ? [
-            {
-              name: b.name,
-              type: "r2_bucket" as const,
-              bucket_name: b.bucket_name,
-            },
-          ]
-        : [],
-    );
-    const existingRootToken = existingBindings.find(
-      (b) => b.type === "plain_text" && b.name === "ROOT_TOKEN",
-    );
-    const rootToken =
-      existingRootToken?.type === "plain_text" && existingRootToken.text
-        ? existingRootToken.text
-        : randomBytes(32).toString("hex");
-
-    const cwd = join(import.meta.dirname, "..");
-    const { durable_objects, ...config } = Bun.JSONC.parse(
-      await readFile(join(cwd, "wrangler.jsonc"), "utf8"),
-    ) as Pick<
-      ScriptUpdateParams.Metadata,
-      | "compatibility_date"
-      | "compatibility_flags"
-      | "exports"
-      | "observability"
-      | "placement"
-    > & {
-      durable_objects: { bindings: { name: string; class_name: string }[] };
-    };
-
-    const form = new FormData();
-    form.set(
-      "index.js",
-      new Blob([await readFile(join(cwd, "dist/index.js"))], {
-        type: "application/javascript+module",
-      }),
-      "index.js",
-    );
-    form.set(
-      "metadata",
-      JSON.stringify({
-        compatibility_date: config.compatibility_date,
-        compatibility_flags: config.compatibility_flags,
-        exports: config.exports,
-        observability: config.observability,
-        placement: config.placement,
-        main_module: "index.js",
-        tags: [marker, `${tagPrefix}${tag}`],
-        bindings: [
-          ...durable_objects.bindings.map((binding) => ({
-            ...binding,
-            type: "durable_object_namespace" as const,
-          })),
-          ...existingR2Bindings,
-          { name: "ROOT_TOKEN", type: "plain_text", text: rootToken },
-          { name: "USERNAME", type: "secret_text", text: username },
-          { name: "PASSWORD", type: "secret_text", text: password },
-        ],
-      } satisfies ScriptUpdateParams.Metadata),
-    );
-    const { subdomain } = await cloudflare.workers.subdomains.get(account);
-    await cloudflare.put(
-      `/accounts/${account.account_id}/workers/scripts/${worker}`,
-      { body: form },
-    );
-    await scripts.subdomain.create(worker, { ...account, enabled: true });
-    console.log(`TAG\tURL\n${tag}\thttps://${worker}.${subdomain}.workers.dev`);
+    const { url } = await client!.instances.deploy({ tag, username, password });
+    console.log(`TAG\tURL\n${tag}\t${url}`);
   });
 
 program
   .command("destroy <tag>")
   .description("Delete an instance and its managed R2 data")
   .action(async (tag: string) => {
-    const { scripts } = cloudflare.workers;
-    const { buckets } = cloudflare.r2;
-    const worker = workerName(tag);
-    const { result } = await scripts.list({
-      ...account,
-      tags: `${marker}:yes`,
-    });
-    if (
-      !result.some(
-        ({ id, tags }) => id === worker && tags?.includes(`${tagPrefix}${tag}`),
-      )
-    )
-      program.error(`No managed instance found for tag "${tag}".`);
-
-    const { bindings } = await scripts.scriptAndVersionSettings.get(
-      worker,
-      account,
-    );
-    const managedBuckets = [
-      ...new Set(
-        (bindings ?? []).flatMap((b) =>
-          b.type === "r2_bucket" && b.bucket_name.startsWith(`${worker}-`)
-            ? [b.bucket_name]
-            : [],
-        ),
-      ),
-    ];
-
-    await scripts.delete(worker, account);
-    for (const bucket of managedBuckets) {
-      const path = `/accounts/${account.account_id}/r2/buckets/${bucket}/jobs`;
-      let { result: job } = await cloudflare.post<{
-        result: { id: string; status: string };
-      }>(path, { body: { jobType: "prefixDelete", prefix: "" } });
-      while (job.status === "ENQUEUED" || job.status === "RUNNING") {
-        await setTimeout(1000);
-        ({ result: job } = await cloudflare.get<{ result: typeof job }>(
-          `${path}/${job.id}`,
-        ));
-      }
-      if (job.status !== "COMPLETED")
-        throw new Error(
-          `R2 bucket cleanup failed for ${bucket}: ${job.status}`,
-        );
-      await buckets.delete(bucket, account);
-    }
+    await client!.instances.destroy(tag);
     console.log(`Destroyed ${tag}`);
   });
 
-program.addCommand(
-  mounts
-    .create(() => ({ cloudflare, account }), workerName)
-    .helpGroup("Mounts:"),
-);
+const mount = program
+  .command("mount")
+  .description("Manage mounted storage backends");
 
-program.addCommand(
-  domains
-    .create(() => ({ cloudflare, account }), workerName)
-    .helpGroup("Domains:"),
-);
+mount.commandsGroup("Mounts:");
+
+mount
+  .command("list <tag>")
+  .description("List mounted storage backends for an instance")
+  .action(async (tag: string) => {
+    const records = await client!.mounts.list(tag);
+    if (records.length === 0) {
+      console.log("No mounts configured.");
+      return;
+    }
+    console.log("PATH\tTYPE\tTARGET");
+    for (const record of records) {
+      const target =
+        record.type === "r2"
+          ? record.bucket
+          : `${record.endpoint}/${record.bucket}`;
+      console.log(`${record.path}\t${record.type}\t${target}`);
+    }
+  });
+
+mount
+  .command("r2 <tag> <path> [name]")
+  .description(
+    "Mount a managed R2 bucket (creates bucket and binding if needed)",
+  )
+  .action(async (tag: string, path: string, name: string = "default") => {
+    const { bucket } = await client!.mounts.mount({
+      tag,
+      path,
+      type: "r2",
+      name,
+    });
+    console.log(
+      `Mounted r2:${bucket} at ${path} (changes may take a few seconds to take effect)`,
+    );
+  });
+
+mount
+  .command("s3 <tag> <path>")
+  .description("Mount an S3-compatible bucket")
+  .requiredOption("--endpoint <url>", "S3 endpoint URL")
+  .requiredOption("--bucket <name>", "S3 bucket name")
+  .requiredOption("--access-key-id <id>", "S3 access key ID")
+  .requiredOption("--access-key-secret <secret>", "S3 access key secret")
+  .option("--region <region>", "S3 region")
+  .action(
+    async (
+      tag: string,
+      path: string,
+      options: {
+        endpoint: string;
+        bucket: string;
+        accessKeyId: string;
+        accessKeySecret: string;
+        region?: string;
+      },
+    ) => {
+      await client!.mounts.mount({ tag, path, type: "s3", ...options });
+      console.log(
+        `Mounted s3:${options.endpoint}/${options.bucket} at ${path}`,
+      );
+    },
+  );
+
+mount
+  .command("remove <tag> <path>")
+  .description("Unmount a path (keeps bucket and SuperBlock data intact)")
+  .action(async (tag: string, path: string) => {
+    await client!.mounts.unmount({ tag, path });
+    console.log(`Unmounted ${path}`);
+  });
+
+const domain = program
+  .command("domain")
+  .description("Manage custom domains and client certificates");
+
+domain.commandsGroup("Domain bindings:");
+
+domain
+  .command("attach <hostname> <tag>")
+  .description(
+    "Attach a custom domain to an instance and enable certificate access",
+  )
+  .action(async (hostname: string, tag: string) => {
+    const { url } = await client!.domains.attach({ tag, hostname });
+    console.log(`TAG\tURL\n${tag}\t${url}`);
+  });
+
+domain
+  .command("detach <hostname>")
+  .description("Detach a custom domain from its instance")
+  .action(async (hostname: string) => {
+    await client!.domains.detach({ hostname });
+    console.log(`Detached ${hostname.toLowerCase()}`);
+  });
+
+domain.commandsGroup("Client certificates:");
+
+domain
+  .command("sign <hostname>")
+  .description("Issue a client certificate and save it as a .pfx file")
+  .action(async (hostname: string) => {
+    const { certificateId, pfx } = await client!.domains.issueCertificate({
+      hostname,
+    });
+    const output = `${hostname.toLowerCase()}-${certificateId}.pfx`;
+    try {
+      await writeFile(output, pfx, { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      await client!.domains
+        .revokeCertificate({ hostname, certificateId })
+        .catch((revokeError: unknown) => {
+          throw new AggregateError(
+            [error, revokeError],
+            `Could not finish issuing or revoke certificate ${certificateId}.`,
+          );
+        });
+      throw error;
+    }
+    console.log(`PFX\tCERT_ID\n${output}\t${certificateId}`);
+  });
+
+domain
+  .command("certs <hostname>")
+  .description("List active client certificates for a custom domain")
+  .action(async (hostname: string) => {
+    console.log("CERT_ID\tEXPIRES_ON");
+    for (const { id, expiresOn } of await client!.domains.listCertificates({
+      hostname,
+    }))
+      console.log(`${id}\t${expiresOn}`);
+  });
+
+domain
+  .command("unsign <hostname> <cert-id>")
+  .description("Revoke a client certificate issued for a custom domain")
+  .action(async (hostname: string, certificateId: string) => {
+    await client!.domains.revokeCertificate({ hostname, certificateId });
+    console.log(
+      `Revoked certificate "${certificateId}" for ${hostname.toLowerCase()}`,
+    );
+  });
 
 await program.parseAsync();
