@@ -1,0 +1,155 @@
+import { zValidator } from "@hono/zod-validator";
+import { DataStore, ERRORS, Server, Upload } from "@tus/server";
+import { Hono } from "hono";
+import { constants } from "node:fs";
+import { dirname, join } from "node:path/posix";
+import { z } from "zod";
+import { createFileSystem, ENOENT, type IVirtualFileSystem } from "../../fs";
+import { decodePath } from "../../path";
+
+const sessionKey = "cf-fs-tus";
+
+class UploadStore extends DataStore {
+  constructor(readonly fs: IVirtualFileSystem["userOperations"]) {
+    super();
+  }
+
+  paths(id: string) {
+    const [encoded, nonce] = id.split(/[.~]/);
+    const target = Buffer.from(encoded, "base64url").toString();
+    return {
+      temporary: join(dirname(target), `.cf-fs-upload-${nonce}`),
+      target,
+    };
+  }
+
+  override async getUpload(id: string) {
+    const { temporary, target } = this.paths(id);
+    for (const path of [temporary, target]) {
+      try {
+        const value = await this.fs.getXAttr(path, sessionKey);
+        if (value) {
+          const upload = JSON.parse(value)[id];
+          if (upload)
+            return new Upload({
+              ...upload,
+              id,
+              offset: Number(
+                await this.fs.getXAttr(path, `${sessionKey}:${id}`),
+              ),
+              storage: { type: "cf-fs", path },
+            });
+        }
+      } catch (error) {
+        if (!(error instanceof ENOENT)) throw error;
+      }
+    }
+    throw ERRORS.FILE_NOT_FOUND;
+  }
+}
+
+const app = new Hono<{ Bindings: CloudflareBindings }>()
+  .onError((error, c) => {
+    if (error instanceof ENOENT) return c.body(null, 404);
+    throw error;
+  })
+  .post(
+    "/session",
+    zValidator(
+      "json",
+      z.object({
+        path: z.string(),
+        ends: z.array(z.number()),
+      }),
+    ),
+    async (c) => {
+      const { path, ends } = c.req.valid("json");
+      const store = new UploadStore(createFileSystem(c.env).userOperations);
+      const id = `${Buffer.from(decodePath(path)).toString("base64url")}.${crypto.randomUUID()}`;
+      const starts = [0, ...ends];
+      const partials = ends.map((end, index) => {
+        const start = starts[index];
+        return {
+          id: `${id}~${index}`,
+          size: end - start,
+          metadata: { start: String(start) },
+        };
+      });
+      const { temporary } = store.paths(id);
+      await store.fs.splice(temporary, new Blob().stream(), 0);
+      await store.fs.setXAttr(
+        temporary,
+        sessionKey,
+        JSON.stringify(
+          Object.fromEntries(
+            [
+              { id, size: ends.at(-1)!, metadata: { start: "0" } },
+              ...partials,
+            ].map(({ id, ...upload }) => [id, upload]),
+          ),
+        ),
+      );
+      return c.json({
+        parallelUploadUrls: partials.map(
+          ({ id }) => new URL(`/${id}`, c.req.url).href,
+        ),
+      });
+    },
+  )
+  .delete("/session/:id", async (c) => {
+    const store = new UploadStore(createFileSystem(c.env).userOperations);
+    await store.fs.remove(store.paths(c.req.param("id")).temporary);
+    return c.body(null, 204);
+  })
+  .post("/", async (c) => {
+    const store = new UploadStore(createFileSystem(c.env).userOperations);
+    const [partialUrl] = c.req.header("Upload-Concat")!.slice(6).split(" ");
+    const [id] = new URL(partialUrl).pathname.slice(1).split("~");
+    const upload = await store.getUpload(id);
+    const { target } = store.paths(upload.id);
+    await store.fs.pread(upload.storage!.path, 0, 0);
+    await store.fs.rename(upload.storage!.path, target);
+    await store.fs.setXAttr(target, `${sessionKey}:${id}`, String(upload.size));
+    return new Response(null, {
+      status: 201,
+      headers: { "Tus-Resumable": "1.0.0", Location: `/${upload.id}` },
+    });
+  })
+  // Hono matches HEAD requests against GET routes.
+  .on(["GET", "PATCH"], "/:id", async (c) => {
+    const store = new UploadStore(createFileSystem(c.env).userOperations);
+    const server = new Server({
+      path: "/",
+      datastore: store,
+    });
+    // Keep tus protocol handling while bypassing its Node stream adapter.
+    Object.assign(server.handlers.PATCH, {
+      async writeToStore(body: ReadableStream | null, upload: Upload) {
+        const length = Number(c.req.header("Content-Length"));
+        await store.fs.splice(
+          upload.storage!.path,
+          body!,
+          length,
+          Number(upload.metadata!.start) + upload.offset,
+          constants.O_DIRECT,
+        );
+        upload.offset += length;
+        await store.fs.setXAttr(
+          upload.storage!.path,
+          `${sessionKey}:${upload.id}`,
+          String(upload.offset),
+        );
+        return upload.offset;
+      },
+    });
+    return server.handleWeb(c.req.raw);
+  });
+
+export type UploadAppType = typeof app;
+export default new Hono<{ Bindings: CloudflareBindings }>().all(
+  "*",
+  (c, next) =>
+    c.req.header("Tus-Resumable")
+      ? app.fetch(c.req.raw, c.env, c.executionCtx)
+      : next(),
+);

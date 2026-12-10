@@ -37,7 +37,7 @@ download.get("*", async (c, next) => {
         c.executionCtx.waitUntil(
           fs.userOperations
             .pread(path, start, end - start)
-            .then((body) => body.pipeTo(writable))
+            .then((body) => body?.pipeTo(writable) ?? writable.close())
             .catch((error) => writable.abort(error).catch(() => {})),
         );
         return readable as ReadableStream<Uint8Array<ArrayBuffer>>;
