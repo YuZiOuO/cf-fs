@@ -47,17 +47,15 @@ browser.get("*", async (c, next) => {
 
   const entries = (
     await Promise.all(
-      (await fs.userOperations.readdir(path))
-        .filter((name) => !name.startsWith("."))
-        .map(async (name) => {
-          const stat = await fs.userOperations.stat(join(path, name));
-          return {
-            name,
-            directory: stat.kind === "dir",
-            size: stat.size,
-            modifiedTime: stat.modifiedTime,
-          };
-        }),
+      (await fs.userOperations.readdir(path)).map(async (name) => {
+        const stat = await fs.userOperations.stat(join(path, name));
+        return {
+          name,
+          directory: stat.kind === "dir",
+          size: stat.size,
+          modifiedTime: stat.modifiedTime,
+        };
+      }),
     )
   ).sort(
     (a, b) =>
