@@ -1,13 +1,14 @@
 import { Buffer } from "node:buffer";
 import { join } from "node:path/posix";
 import { Hono } from "hono";
+import { etag } from "hono/etag";
 import browserScript, { scriptPath } from "../../../.wrangler/browser";
 import { createFileSystem, ENOENT } from "../../fs";
 import * as vPath from "../../vPath";
 
 const browser = new Hono<{ Bindings: CloudflareBindings }>();
 
-browser.get(scriptPath, (c) =>
+browser.get(scriptPath, etag(), (c) =>
   c.body(browserScript, 200, {
     "Content-Type": "text/javascript; charset=utf-8",
   }),
