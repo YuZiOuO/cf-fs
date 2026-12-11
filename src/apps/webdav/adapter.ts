@@ -138,7 +138,10 @@ class VfsResource implements Resource {
   getCanonicalName = () => Promise.resolve(basename(this.path));
   getCanonicalPath = () => Promise.resolve(this.path);
   getCanonicalUrl = async () =>
-    new URL(vPath.toPathname(this.path, await this.isCollection()), this.baseUrl);
+    new URL(
+      vPath.toPathname(this.path, await this.isCollection()),
+      this.baseUrl,
+    );
   isCollection = () =>
     Promise.resolve(
       this.snapshot ? this.snapshot.kind === "dir" : this.collection,

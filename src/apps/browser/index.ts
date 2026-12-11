@@ -34,7 +34,10 @@ browser.get("*", async (c, next) => {
   if (stat.kind === "file") return next();
 
   if (path !== "/" && !requestUrl.pathname.endsWith("/"))
-    return c.redirect(`${vPath.toPathname(path, true)}${requestUrl.search}`, 301);
+    return c.redirect(
+      `${vPath.toPathname(path, true)}${requestUrl.search}`,
+      301,
+    );
 
   c.header("Vary", "Accept");
   const entries = (
