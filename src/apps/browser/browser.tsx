@@ -19,11 +19,10 @@ function Browser({ initialEntries }: { initialEntries: Entry[] }) {
       <h1>{title}</h1>
       <div id="browser">
         <UploadForm
-          onUploaded={async (signal) => {
+          onUploaded={async () => {
             setEntries(
               (await (
                 await fetch(location.pathname, {
-                  signal,
                   headers: { Accept: "application/json" },
                 })
               ).json()) as Entry[],
@@ -80,7 +79,7 @@ document.title = title;
 render(
   <Browser
     initialEntries={
-      JSON.parse(document.getElementById("entries")!.textContent!) as Entry[]
+      JSON.parse(document.getElementById("entries")!.textContent) as Entry[]
     }
   />,
   document.body,
