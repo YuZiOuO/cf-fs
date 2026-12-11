@@ -44,12 +44,14 @@ export function UploadForm({
     setProgress(`${file.name}: 0%`);
     const path = location.pathname + encodeURIComponent(file.name);
     const chunkSize = 16 * 1024 * 1024;
-    const ends = Array.from({ length: parallelUploads }, (_, index) =>
+    const count = Math.min(
+      parallelUploads,
+      Math.max(2, Math.ceil(file.size / chunkSize)),
+    );
+    const ends = Array.from({ length: count }, (_, index) =>
       Math.min(
         file.size,
-        (index + 1) *
-          Math.ceil(file.size / parallelUploads / chunkSize) *
-          chunkSize,
+        (index + 1) * Math.ceil(file.size / count / chunkSize) * chunkSize,
       ),
     );
     const upload = new Upload(file, {
