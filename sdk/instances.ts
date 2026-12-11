@@ -52,6 +52,10 @@ export class Instances implements InstanceOperations {
     const worker = this.ctx.util().workerName(tag);
     const { result } = await scripts.list(account);
     const exists = result.some(({ id }) => id === worker);
+    if (!exists && (username === undefined || password === undefined))
+      throw new Error(
+        "Username and password are required when creating an instance.",
+      );
     const existingBindings = exists
       ? ((await scripts.scriptAndVersionSettings.get(worker, account))
           .bindings ?? [])
@@ -113,8 +117,12 @@ export class Instances implements InstanceOperations {
           })),
           ...existingR2Bindings,
           { name: "ROOT_TOKEN", type: "plain_text", text: rootToken },
-          { name: "USERNAME", type: "secret_text", text: username },
-          { name: "PASSWORD", type: "secret_text", text: password },
+          ...Object.entries({ USERNAME: username, PASSWORD: password }).map(
+            ([name, text]) =>
+              text === undefined
+                ? { name, type: "inherit" as const }
+                : { name, type: "secret_text" as const, text },
+          ),
         ],
       } satisfies ScriptUpdateParams.Metadata),
     );
