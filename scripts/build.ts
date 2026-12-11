@@ -3,22 +3,18 @@ declare const Bun: {
     entrypoints: string[];
     target: "browser";
     minify: boolean;
-  }): Promise<{ outputs: { text(): Promise<string> }[] }>;
+  }): Promise<{ outputs: { hash: string; text(): Promise<string> }[] }>;
   write(path: string, data: string): Promise<number>;
 };
 
 const { outputs } = await Bun.build({
-  entrypoints: ["src/apps/browser/upload.ts", "src/apps/browser/download.ts"],
+  entrypoints: ["src/apps/browser/browser.tsx"],
   target: "browser",
   minify: true,
 });
 await Bun.write(
-  ".wrangler/upload.ts",
-  `export default ${JSON.stringify(await outputs[0].text())};\n`,
-);
-await Bun.write(
-  ".wrangler/download.ts",
-  `export default ${JSON.stringify(await outputs[1].text())};\n`,
+  ".wrangler/browser.ts",
+  `export const scriptPath = "/__cf_fs/browser-${outputs[0].hash}.js";\nexport default ${JSON.stringify(await outputs[0].text())};\n`,
 );
 
 export {};
