@@ -32,7 +32,7 @@ export class DurableObjectSuperBlock implements SuperBlock {
   readonly id;
   private readonly state;
   private readonly store;
-  private snapshot?: Promise<Map<number, InodeRow>>;
+  private directories?: Promise<Map<number, InodeRow>>;
 
   constructor(private readonly storeConfig: ObjectStoreConfig) {
     this.store = createObjectStore(storeConfig);
@@ -48,9 +48,6 @@ export class DurableObjectSuperBlock implements SuperBlock {
   ): Promise<{ inode: Extract<Inode, { kind: K }>; readonly version: number }> {
     try {
       const record = await this.state.allocate(kind, permission);
-      this.snapshot = this.snapshot?.then((rows) =>
-        rows.set(record.idx, record),
-      );
       return {
         inode: this.materialize(record) as Extract<Inode, { kind: K }>,
         version: record.version,
@@ -62,13 +59,11 @@ export class DurableObjectSuperBlock implements SuperBlock {
 
   async getInode(i: number) {
     try {
-      const snapshot = await (this.snapshot ??= this.state
-        .getAll()
+      const directories = await (this.directories ??= this.state
+        .getDirectories()
         .then((rows) => new Map(rows.map((row) => [row.idx, row]))));
-      const cached = snapshot.get(i);
-      const record = cached?.kind === "file" ? await this.state.get(i) : cached;
+      const record = directories.get(i) ?? (await this.state.get(i));
       if (!record) throw new InternalError(`inode ${i} not found`);
-      snapshot.set(i, record);
       return { inode: this.materialize(record), version: record.version };
     } catch (err) {
       rethrow(err);
@@ -103,10 +98,11 @@ export class DurableObjectSuperBlock implements SuperBlock {
               : null,
         })),
       );
+      if (exchange.some((inode) => inode.kind === "dir"))
+        this.directories = undefined;
     } catch (err) {
+      this.directories = undefined;
       rethrow(err);
-    } finally {
-      this.snapshot = undefined;
     }
   }
 
@@ -260,6 +256,9 @@ export class DurableObjectSuperBlockState extends DurableObject {
         )
       `);
       sql.exec(`
+        CREATE INDEX IF NOT EXISTS directories ON inodes(idx) WHERE kind = 'dir'
+      `);
+      sql.exec(`
         CREATE TABLE IF NOT EXISTS multipart_uploads (
           inode INTEGER PRIMARY KEY,
           uploadId TEXT NOT NULL,
@@ -348,9 +347,9 @@ export class DurableObjectSuperBlockState extends DurableObject {
     );
   }
 
-  getAll() {
+  getDirectories() {
     return this.ctx.storage.sql
-      .exec(`SELECT * FROM inodes`)
+      .exec(`SELECT * FROM inodes WHERE kind = 'dir'`)
       .toArray() as InodeRow[];
   }
 
