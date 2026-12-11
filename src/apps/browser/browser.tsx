@@ -12,6 +12,15 @@ type Entry = {
 
 const title = `Index of ${decodeURIComponent(location.pathname)}`;
 
+async function loadEntries(signal?: AbortSignal) {
+  return (
+    await fetch(location.pathname, {
+      signal,
+      headers: { Accept: "application/json" },
+    })
+  ).json() as Promise<Entry[]>;
+}
+
 function Browser({ initialEntries }: { initialEntries: Entry[] }) {
   const [entries, setEntries] = useState(initialEntries);
   return (
@@ -20,11 +29,7 @@ function Browser({ initialEntries }: { initialEntries: Entry[] }) {
       <div id="browser">
         <UploadForm
           onUploaded={async (signal) => {
-            const response = await fetch(location.pathname, {
-              signal,
-              headers: { Accept: "application/json" },
-            });
-            if (response.ok) setEntries(await response.json());
+            setEntries(await loadEntries(signal));
           }}
         />
         <hr />
@@ -74,7 +79,4 @@ function Browser({ initialEntries }: { initialEntries: Entry[] }) {
 }
 
 document.title = title;
-const response = await fetch(location.pathname, {
-  headers: { Accept: "application/json" },
-});
-render(<Browser initialEntries={await response.json()} />, document.body);
+render(<Browser initialEntries={await loadEntries()} />, document.body);

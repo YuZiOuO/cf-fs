@@ -16,9 +16,9 @@ const streams = new AsyncLocalStorage<{
 const port = 3000;
 createServer(
   {
-    adapter: async (request) => {
+    adapter: (request) => {
       const state = streams.getStore()!;
-      if (state.adapter) return state.adapter;
+      if (state.adapter) return Promise.resolve(state.adapter);
       const response = request.res!;
       Object.defineProperty(response, "__webBody", {
         set(body: ReadableStream<Uint8Array>) {
@@ -26,11 +26,13 @@ createServer(
           response.end();
         },
       });
-      return (state.adapter = new VfsAdapter(
-        createFileSystem(env).userOperations,
-        request,
-        state.input,
-      ));
+      return Promise.resolve(
+        (state.adapter = new VfsAdapter(
+          createFileSystem(env).userOperations,
+          request,
+          state.input,
+        )),
+      );
     },
     authenticator: {
       authenticate: () => Promise.resolve({ username: env.USERNAME }),

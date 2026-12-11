@@ -303,7 +303,7 @@ class VfsResource implements Resource {
     return path;
   }
 
-  getProperties() {
+  getProperties(): Promise<Properties> {
     const deadProperties = async () => {
       const value = await (
         this.adapter

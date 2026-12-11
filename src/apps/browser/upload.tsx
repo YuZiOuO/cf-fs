@@ -14,7 +14,7 @@ export function UploadForm({
   onUploaded: (signal: AbortSignal) => Promise<void>;
 }) {
   const controller = useRef<AbortController>(null);
-  const form = useRef<{ reset(): void }>(null);
+  const form = useRef<HTMLFormElement>(null);
   const [progress, setProgress] = useState("");
   useEffect(() => () => controller.current?.abort(), []);
 

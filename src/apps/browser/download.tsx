@@ -1,5 +1,11 @@
-import { useActionState, useEffect, useRef, useState } from "hono/jsx/dom";
-import { downloadFileBrowser } from "ipull/dist/browser.js";
+import {
+  type DOMAttributes,
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+} from "hono/jsx/dom";
+import { downloadFileBrowser, DownloadStatus } from "ipull/dist/browser.js";
 
 export function DownloadButton({
   href,
@@ -24,7 +30,9 @@ export function DownloadButton({
   const [, act, pending] = useActionState(async () => {
     try {
       if (downloader.current) {
-        if (downloader.current.status.downloadStatus === "Paused") {
+        if (
+          downloader.current.status.downloadStatus === DownloadStatus.Paused
+        ) {
           downloader.current.resume();
           setProgress(`${Math.floor(downloader.current.status.percentage)}%`);
         } else {
@@ -42,7 +50,7 @@ export function DownloadButton({
         defaultFetchDownloadInfo: { acceptRange: true, length: size },
       }));
       current.on("progress", ({ percentage }) => {
-        if (current.status.downloadStatus !== "Paused")
+        if (current.status.downloadStatus !== DownloadStatus.Paused)
           setProgress(`${Math.floor(percentage)}%`);
       });
       void (async () => {
@@ -68,7 +76,7 @@ export function DownloadButton({
   return (
     <button
       disabled={pending}
-      onClick={() => act()}
+      onClick={act as DOMAttributes["onClick"]}
       style={{
         all: "unset",
         color: "#00e",

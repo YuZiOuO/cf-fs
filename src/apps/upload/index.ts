@@ -29,7 +29,11 @@ class UploadStore extends DataStore {
       try {
         const value = await this.fs.getXAttr(path, sessionKey);
         if (value) {
-          const upload = JSON.parse(value)[id];
+          const upload = (
+            JSON.parse(value) as Partial<
+              Record<string, Pick<Upload, "size" | "metadata">>
+            >
+          )[id];
           if (upload)
             return new Upload({
               ...upload,
@@ -44,7 +48,10 @@ class UploadStore extends DataStore {
         if (!(error instanceof ENOENT)) throw error;
       }
     }
-    throw ERRORS.FILE_NOT_FOUND;
+    throw Object.assign(
+      new Error(ERRORS.FILE_NOT_FOUND.body),
+      ERRORS.FILE_NOT_FOUND,
+    );
   }
 }
 
@@ -76,7 +83,11 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
         };
       });
       const { temporary } = store.paths(id);
-      await store.fs.splice(temporary, new Blob().stream(), 0);
+      await store.fs.splice(
+        temporary,
+        new Blob().stream() as ReadableStream<Uint8Array>,
+        0,
+      );
       await store.fs.setXAttr(
         temporary,
         sessionKey,
@@ -124,7 +135,10 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
     });
     // Keep tus protocol handling while bypassing its Node stream adapter.
     Object.assign(server.handlers.PATCH, {
-      async writeToStore(body: ReadableStream | null, upload: Upload) {
+      async writeToStore(
+        body: ReadableStream<Uint8Array> | null,
+        upload: Upload,
+      ) {
         const length = Number(c.req.header("Content-Length"));
         await store.fs.splice(
           upload.storage!.path,
