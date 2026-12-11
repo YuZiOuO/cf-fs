@@ -3,7 +3,7 @@ import { join } from "node:path/posix";
 import { Hono } from "hono";
 import browserScript, { scriptPath } from "../../../.wrangler/browser";
 import { createFileSystem, ENOENT } from "../../fs";
-import { decodePath, toHref } from "../../path";
+import * as vPath from "../../vPath";
 
 const browser = new Hono<{ Bindings: CloudflareBindings }>();
 
@@ -17,7 +17,7 @@ browser.get("*", async (c, next) => {
   const requestUrl = new URL(c.req.url);
   let path;
   try {
-    path = decodePath(requestUrl.pathname);
+    path = vPath.fromPathname(requestUrl.pathname);
   } catch {
     return c.text("Invalid path", 400);
   }
@@ -33,7 +33,7 @@ browser.get("*", async (c, next) => {
   if (stat.kind === "file") return next();
 
   if (path !== "/" && !requestUrl.pathname.endsWith("/"))
-    return c.redirect(`${toHref(path, true)}${requestUrl.search}`, 301);
+    return c.redirect(`${vPath.toPathname(path, true)}${requestUrl.search}`, 301);
 
   c.header("Vary", "Accept");
   if (c.req.header("Accept") !== "application/json")

@@ -1,13 +1,13 @@
 import { normalize, relative } from "node:path/posix";
 
-export const decodePath = (pathname: string) => {
+export const fromPathname = (pathname: string) => {
   const decodedPath = decodeURIComponent(pathname);
   if (decodedPath.includes("\0") || decodedPath.split("/").includes(".."))
     throw new Error("Invalid path");
   return normalize(`/${decodedPath}`).replace(/\/+$/, "") || "/";
 };
 
-export const toHref = (path: string, directory = false) =>
+export const toPathname = (path: string, directory = false) =>
   path === "/"
     ? "/"
     : `/${path

@@ -5,7 +5,7 @@ import { constants } from "node:fs";
 import { dirname, join } from "node:path/posix";
 import { z } from "zod";
 import { createFileSystem, ENOENT, type IVirtualFileSystem } from "../../fs";
-import { decodePath } from "../../path";
+import * as vPath from "../../vPath";
 
 const sessionKey = "cf-fs-tus";
 
@@ -72,7 +72,7 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
     async (c) => {
       const { path, ends } = c.req.valid("json");
       const store = new UploadStore(createFileSystem(c.env).userOperations);
-      const id = `${Buffer.from(decodePath(path)).toString("base64url")}.${crypto.randomUUID()}`;
+      const id = `${Buffer.from(vPath.fromPathname(path)).toString("base64url")}.${crypto.randomUUID()}`;
       const starts = [0, ...ends];
       const partials = ends.map((end, index) => {
         const start = starts[index];

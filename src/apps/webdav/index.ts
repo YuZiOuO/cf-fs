@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { createServer } from "nephele";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createFileSystem } from "../../fs";
-import { decodePath, isWithin } from "../../path";
+import * as vPath from "../../vPath";
 import { VfsAdapter } from "./adapter";
 
 const streams = new AsyncLocalStorage<{
@@ -47,9 +47,9 @@ const bridge = httpServerHandler(port);
 
 export default new Hono<{ Bindings: CloudflareBindings }>()
   .delete("*", async (c, next) => {
-    const path = decodePath(new URL(c.req.url).pathname);
+    const path = vPath.fromPathname(new URL(c.req.url).pathname);
     const mounts = await createFileSystem(c.env).listMounts();
-    if (mounts.some((m) => isWithin(m.path, path)))
+    if (mounts.some((m) => vPath.isWithin(m.path, path)))
       return c.text("Forbidden", 403);
     return next();
   })

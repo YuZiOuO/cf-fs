@@ -32,7 +32,7 @@ import {
   EXDEV,
   rethrow,
 } from "./errors";
-import { isWithin } from "../path";
+import * as vPath from "../vPath";
 import { LOCK_TTL_MS, type LockManager } from "./lock";
 import type { MountManager } from "./mount";
 
@@ -82,7 +82,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       CachedMount | undefined
     >(
       (best, record) =>
-        isWithin(normalized, record.path) &&
+        vPath.isWithin(normalized, record.path) &&
         (!best || record.path.length > best.path.length)
           ? record
           : best,
@@ -332,7 +332,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const normalized = resolvePath("/", path);
       const mounts = await this.loadMounts();
       if (mounts.some((m) => m.path === normalized)) throw new EBUSY(path);
-      if (mounts.some((m) => isWithin(m.path, normalized)))
+      if (mounts.some((m) => vPath.isWithin(m.path, normalized)))
         throw new ENOTEMPTY(path);
       const { sb, path: relativePath } = await this.matchMount(
         normalized,
@@ -359,9 +359,9 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const normalizedFrom = resolvePath("/", from);
       const normalizedTo = resolvePath("/", to);
       const mounts = await this.loadMounts();
-      if (mounts.some((m) => isWithin(m.path, normalizedFrom)))
+      if (mounts.some((m) => vPath.isWithin(m.path, normalizedFrom)))
         throw new EBUSY(from);
-      if (mounts.some((m) => isWithin(m.path, normalizedTo)))
+      if (mounts.some((m) => vPath.isWithin(m.path, normalizedTo)))
         throw new EBUSY(to);
       const source = await this.matchMount(normalizedFrom, mounts);
       const target = await this.matchMount(normalizedTo, mounts);
