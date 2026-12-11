@@ -36,13 +36,6 @@ browser.get("*", async (c, next) => {
     return c.redirect(`${vPath.toPathname(path, true)}${requestUrl.search}`, 301);
 
   c.header("Vary", "Accept");
-  if (c.req.header("Accept") !== "application/json")
-    return c.html(`<html>\r
-<head><title></title><link rel="modulepreload" href="${scriptPath}"><script type="module" src="${scriptPath}"></script></head>\r
-<body></body>\r
-</html>\r
-`);
-
   const entries = (
     await Promise.all(
       (await fs.userOperations.readdir(path)).map(async (name) => {
@@ -61,7 +54,13 @@ browser.get("*", async (c, next) => {
       Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)),
   );
 
-  return c.json(entries);
+  if (c.req.header("Accept") === "application/json") return c.json(entries);
+
+  return c.html(`<html>\r
+<head><title></title><link rel="modulepreload" href="${scriptPath}"><script type="module" src="${scriptPath}"></script><script id="entries" type="application/json">${JSON.stringify(entries).replace(/</g, "\\u003c")}</script></head>\r
+<body></body>\r
+</html>\r
+`);
 });
 
 export default browser;
