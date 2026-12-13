@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { createServer } from "nephele";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createFileSystem } from "../../fs";
-import { decodePath, isWithin } from "../../path";
+import * as vPath from "../../vPath";
 import { VfsAdapter } from "./adapter";
 
 const streams = new AsyncLocalStorage<{
@@ -16,9 +16,9 @@ const streams = new AsyncLocalStorage<{
 const port = 3000;
 createServer(
   {
-    adapter: async (request) => {
+    adapter: (request) => {
       const state = streams.getStore()!;
-      if (state.adapter) return state.adapter;
+      if (state.adapter) return Promise.resolve(state.adapter);
       const response = request.res!;
       Object.defineProperty(response, "__webBody", {
         set(body: ReadableStream<Uint8Array>) {
@@ -26,11 +26,13 @@ createServer(
           response.end();
         },
       });
-      return (state.adapter = new VfsAdapter(
-        createFileSystem(env).userOperations,
-        request,
-        state.input,
-      ));
+      return Promise.resolve(
+        (state.adapter = new VfsAdapter(
+          createFileSystem(env),
+          request,
+          state.input,
+        )),
+      );
     },
     authenticator: {
       authenticate: () => Promise.resolve({ username: env.USERNAME }),
@@ -45,9 +47,9 @@ const bridge = httpServerHandler(port);
 
 export default new Hono<{ Bindings: CloudflareBindings }>()
   .delete("*", async (c, next) => {
-    const path = decodePath(new URL(c.req.url).pathname);
+    const path = vPath.fromPathname(new URL(c.req.url).pathname);
     const mounts = await createFileSystem(c.env).listMounts();
-    if (mounts.some((m) => isWithin(m.path, path)))
+    if (mounts.some((m) => vPath.isWithin(m.path, path)))
       return c.text("Forbidden", 403);
     return next();
   })

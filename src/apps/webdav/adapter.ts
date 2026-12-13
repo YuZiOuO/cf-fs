@@ -24,7 +24,6 @@ import {
 import {
   EEXIST,
   EBUSY,
-  EXDEV,
   ENOTEMPTY,
   EISDIR,
   ENOTDIR,
@@ -32,7 +31,8 @@ import {
   type VirtualFileSystem,
 } from "../../fs";
 import type { Stat } from "../../fs/interface";
-import { decodePath, toHref } from "../../path";
+import * as shell from "../../shell";
+import * as vPath from "../../vPath";
 
 const propertiesKey = "user.nephele.properties";
 const lockPrefix = "user.nephele.lock.";
@@ -46,7 +46,7 @@ type StoredLock = Omit<Lock, "resource" | "save" | "delete" | "date"> & {
 function resourcePath(url: URL, baseUrl: URL) {
   if (url.origin !== baseUrl.origin) throw new BadGatewayError();
   try {
-    return decodePath(url.pathname);
+    return vPath.fromPathname(url.pathname);
   } catch {
     throw new BadRequestError("Invalid path");
   }
@@ -56,7 +56,7 @@ export class VfsAdapter implements Adapter {
   private readonly propfindXAttrs;
 
   constructor(
-    readonly fs: VirtualFileSystem["userOperations"],
+    readonly fs: VirtualFileSystem,
     readonly request: Request,
     readonly requestBody?: ReadableStream<Uint8Array> | null,
   ) {
@@ -71,7 +71,7 @@ export class VfsAdapter implements Adapter {
     if (!cache) return;
     const cached = cache.get(path);
     if (cached) return cached;
-    const attributes = this.fs
+    const attributes = this.fs.userOperations
       .listXAttrs(path)
       .then((values) =>
         Object.fromEntries(
@@ -119,11 +119,13 @@ class VfsResource implements Resource {
   }
 
   async stat() {
-    return (this.snapshot ??= await this.fs.stat(this.path).catch((err) => {
-      if (err instanceof ENOENT || err instanceof ENOTDIR)
-        throw new ResourceNotFoundError(err.message);
-      throw err;
-    }));
+    return (this.snapshot ??= await this.fs.userOperations
+      .stat(this.path)
+      .catch((err) => {
+        if (err instanceof ENOENT || err instanceof ENOTDIR)
+          throw new ResourceNotFoundError(err.message);
+        throw err;
+      }));
   }
   getLength = async () => (await this.stat()).size;
   async getEtag() {
@@ -138,22 +140,27 @@ class VfsResource implements Resource {
   getCanonicalName = () => Promise.resolve(basename(this.path));
   getCanonicalPath = () => Promise.resolve(this.path);
   getCanonicalUrl = async () =>
-    new URL(toHref(this.path, await this.isCollection()), this.baseUrl);
+    new URL(
+      vPath.toPathname(this.path, await this.isCollection()),
+      this.baseUrl,
+    );
   isCollection = () =>
     Promise.resolve(
       this.snapshot ? this.snapshot.kind === "dir" : this.collection,
     );
   async getInternalMembers() {
-    const names = await this.fs.readdir(this.path).catch((err) => {
-      if (err instanceof ENOENT) throw new ResourceNotFoundError(err.message);
-      if (err instanceof ENOTDIR)
-        throw new MethodNotSupportedError(err.message);
-      throw err;
-    });
+    const names = await this.fs.userOperations
+      .readdir(this.path)
+      .catch((err) => {
+        if (err instanceof ENOENT) throw new ResourceNotFoundError(err.message);
+        if (err instanceof ENOTDIR)
+          throw new MethodNotSupportedError(err.message);
+        throw err;
+      });
     return Promise.all(
       names.map((name) =>
         this.adapter.getResource(
-          new URL(toHref(join(this.path, name)), this.baseUrl),
+          new URL(vPath.toPathname(join(this.path, name)), this.baseUrl),
           this.baseUrl,
         ),
       ),
@@ -161,7 +168,7 @@ class VfsResource implements Resource {
   }
 
   async getStream(range?: { start: number; end: number }) {
-    const stream = await this.fs
+    const stream = await this.fs.userOperations
       .pread(this.path, range?.start, range && range.end - range.start + 1)
       .catch((err) => {
         if (err instanceof ENOENT || err instanceof ENOTDIR)
@@ -190,7 +197,7 @@ class VfsResource implements Resource {
     const size = Number(this.adapter.request.get("Content-Length"));
     if (!Number.isSafeInteger(size) || size < 0)
       throw new BadRequestError("Content-Length is required for PUT");
-    await this.fs
+    await this.fs.userOperations
       .splice(
         this.path,
         (this.adapter.requestBody ??
@@ -211,9 +218,9 @@ class VfsResource implements Resource {
 
   async create() {
     try {
-      if (this.collection) await this.fs.mkdir(this.path);
+      if (this.collection) await this.fs.userOperations.mkdir(this.path);
       else
-        await this.fs.splice(
+        await this.fs.userOperations.splice(
           this.path,
           new Response().body as ReadableStream<Uint8Array>,
           0,
@@ -233,7 +240,7 @@ class VfsResource implements Resource {
   async delete() {
     if (this.path === "/") throw new ForbiddenError();
     try {
-      await this.fs.remove(this.path);
+      await this.fs.userOperations.remove(this.path);
     } catch (err) {
       if (err instanceof ENOENT || err instanceof ENOTDIR)
         throw new ResourceNotFoundError(err.message);
@@ -246,29 +253,19 @@ class VfsResource implements Resource {
   async copy(destination: URL, baseUrl: URL) {
     const path = this.destination(destination, baseUrl);
     try {
-      if (await this.isCollection()) {
-        await this.fs.mkdir(path);
-      } else {
-        const input = await this.fs.pread(this.path).catch((err) => {
-          if (err instanceof ENOENT || err instanceof ENOTDIR)
-            throw new ResourceNotFoundError(err.message);
-          throw err;
-        });
-        await this.fs.splice(
-          path,
-          input,
-          await this.getLength(),
-          0,
-          constants.O_TRUNC,
-        );
-      }
-      const props = await this.fs.getXAttr(this.path, propertiesKey);
-      if (props !== null) await this.fs.setXAttr(path, propertiesKey, props);
+      await shell.cp(this.fs, this.path, path);
     } catch (err) {
-      if (err instanceof ENOENT || err instanceof ENOTDIR)
+      if (err instanceof ENOENT || err instanceof ENOTDIR) {
+        await this.fs.userOperations.stat(this.path).catch((sourceError) => {
+          if (sourceError instanceof ENOENT || sourceError instanceof ENOTDIR)
+            throw new ResourceNotFoundError(sourceError.message);
+          throw sourceError;
+        });
         throw new ResourceTreeNotCompleteError(err.message);
+      }
       if (err instanceof EEXIST) throw new ResourceExistsError(err.message);
-      if (err instanceof EISDIR) throw new ForbiddenError(err.message);
+      if (err instanceof EISDIR || err instanceof shell.InvalidDestinationError)
+        throw new ForbiddenError(err.message);
       throw err;
     }
   }
@@ -277,16 +274,17 @@ class VfsResource implements Resource {
     const path = this.destination(destination, baseUrl);
     const sourceLocks = await this.getLocks();
     try {
-      await this.fs.rename(this.path, path);
+      await shell.mv(this.fs, this.path, path);
     } catch (err) {
       if (err instanceof ENOENT)
         throw new ResourceTreeNotCompleteError(err.message);
+      if (err instanceof EEXIST) throw new ResourceExistsError(err.message);
       if (
         err instanceof ENOTDIR ||
         err instanceof EISDIR ||
         err instanceof ENOTEMPTY ||
         err instanceof EBUSY ||
-        err instanceof EXDEV
+        err instanceof shell.InvalidDestinationError
       )
         throw new ForbiddenError(err.message);
       throw err;
@@ -303,13 +301,13 @@ class VfsResource implements Resource {
     return path;
   }
 
-  getProperties() {
+  getProperties(): Promise<Properties> {
     const deadProperties = async () => {
       const value = await (
         this.adapter
           .readPropfindXAttrs(this.path)
           ?.then((values) => values[propertiesKey]) ??
-        this.fs.getXAttr(this.path, propertiesKey)
+        this.fs.userOperations.getXAttr(this.path, propertiesKey)
       ).catch((err) => {
         if (err instanceof ENOENT || err instanceof ENOTDIR)
           throw new ResourceNotFoundError(err.message);
@@ -363,9 +361,9 @@ class VfsResource implements Resource {
       if (!instructions.length) return;
 
       try {
-        const lockToken = await this.fs.flock(this.path);
+        const lockToken = await this.fs.userOperations.flock(this.path);
         try {
-          await this.fs.setXAttr(
+          await this.fs.userOperations.setXAttr(
             this.path,
             propertiesKey,
             JSON.stringify(
@@ -379,7 +377,7 @@ class VfsResource implements Resource {
             ),
           );
         } finally {
-          await this.fs.funlock(lockToken);
+          await this.fs.userOperations.funlock(lockToken);
         }
       } catch (err) {
         const error =
@@ -435,7 +433,8 @@ class VfsResource implements Resource {
   getLocks = async (user?: User) => {
     let location = this.path;
     const listXAttrs = (path: string) =>
-      this.adapter.readPropfindXAttrs(path) ?? this.fs.listXAttrs(path);
+      this.adapter.readPropfindXAttrs(path) ??
+      this.fs.userOperations.listXAttrs(path);
     const attributes = await listXAttrs(this.path).catch((err) => {
       if (!(err instanceof ENOENT)) throw err;
       location = dirname(this.path);
@@ -469,7 +468,8 @@ class VfsResource implements Resource {
     data?: Partial<Omit<Lock, "resource" | "save" | "delete">>,
     location = this.path,
   ): Lock {
-    const { fs, path, deleteLock } = this;
+    const { path, deleteLock } = this;
+    const fs = this.fs.userOperations;
     return {
       resource: this,
       token: "",
@@ -519,9 +519,11 @@ class VfsResource implements Resource {
   }
 
   private deleteLock = (path: string, token: string) =>
-    this.fs.setXAttr(path, lockPrefix + token, "").catch((err) => {
-      if (err instanceof ENOENT || err instanceof ENOTDIR)
-        throw new ResourceNotFoundError(err.message);
-      throw err;
-    });
+    this.fs.userOperations
+      .setXAttr(path, lockPrefix + token, "")
+      .catch((err) => {
+        if (err instanceof ENOENT || err instanceof ENOTDIR)
+          throw new ResourceNotFoundError(err.message);
+        throw err;
+      });
 }

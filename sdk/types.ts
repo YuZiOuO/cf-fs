@@ -18,8 +18,8 @@ export interface Instance {
 
 export interface DeployOptions {
   tag: string;
-  username: string;
-  password: string;
+  username?: string;
+  password?: string;
 }
 
 export type Mount =
