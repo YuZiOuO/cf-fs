@@ -5,12 +5,13 @@ import { constants } from "node:fs";
 import { dirname, join } from "node:path/posix";
 import { z } from "zod";
 import { createFileSystem, ENOENT, type IVirtualFileSystem } from "../../fs";
+import * as shell from "../../shell";
 import * as vPath from "../../vPath";
 
 const sessionKey = "cf-fs-tus";
 
 class UploadStore extends DataStore {
-  constructor(readonly fs: IVirtualFileSystem["userOperations"]) {
+  constructor(readonly fs: IVirtualFileSystem) {
     super();
   }
 
@@ -27,7 +28,7 @@ class UploadStore extends DataStore {
     const { temporary, target } = this.paths(id);
     for (const path of [temporary, target]) {
       try {
-        const attributes = await this.fs.listXAttrs(path);
+        const attributes = await this.fs.userOperations.listXAttrs(path);
         if (attributes[sessionKey]) {
           const upload = (
             JSON.parse(attributes[sessionKey]) as Partial<
@@ -69,7 +70,7 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
     ),
     async (c) => {
       const { path, ends } = c.req.valid("json");
-      const store = new UploadStore(createFileSystem(c.env).userOperations);
+      const store = new UploadStore(createFileSystem(c.env));
       const id = `${Buffer.from(vPath.fromPathname(path)).toString("base64url")}.${crypto.randomUUID()}`;
       const starts = [0, ...ends];
       const partials = ends.map((end, index) => {
@@ -81,12 +82,8 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
         };
       });
       const { temporary } = store.paths(id);
-      await store.fs.splice(
-        temporary,
-        new Blob().stream() as ReadableStream<Uint8Array>,
-        0,
-      );
-      await store.fs.setXAttr(
+      await shell.touch(store.fs, temporary);
+      await store.fs.userOperations.setXAttr(
         temporary,
         sessionKey,
         JSON.stringify(
@@ -106,19 +103,25 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
     },
   )
   .delete("/session/:id", async (c) => {
-    const store = new UploadStore(createFileSystem(c.env).userOperations);
-    await store.fs.remove(store.paths(c.req.param("id")).temporary);
+    const store = new UploadStore(createFileSystem(c.env));
+    await store.fs.userOperations.remove(
+      store.paths(c.req.param("id")).temporary,
+    );
     return c.body(null, 204);
   })
   .post("/", async (c) => {
-    const store = new UploadStore(createFileSystem(c.env).userOperations);
+    const store = new UploadStore(createFileSystem(c.env));
     const [partialUrl] = c.req.header("Upload-Concat")!.slice(6).split(" ");
     const [id] = new URL(partialUrl).pathname.slice(1).split("~");
     const upload = await store.getUpload(id);
     const { target } = store.paths(upload.id);
-    await store.fs.pread(upload.storage!.path, 0, 0);
-    await store.fs.rename(upload.storage!.path, target);
-    await store.fs.setXAttr(target, `${sessionKey}:${id}`, String(upload.size));
+    await store.fs.userOperations.pread(upload.storage!.path, 0, 0);
+    await store.fs.userOperations.rename(upload.storage!.path, target);
+    await store.fs.userOperations.setXAttr(
+      target,
+      `${sessionKey}:${id}`,
+      String(upload.size),
+    );
     return new Response(null, {
       status: 201,
       headers: { "Tus-Resumable": "1.0.0", Location: `/${upload.id}` },
@@ -126,7 +129,7 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
   })
   // Hono matches HEAD requests against GET routes.
   .on(["GET", "PATCH"], "/:id", async (c) => {
-    const store = new UploadStore(createFileSystem(c.env).userOperations);
+    const store = new UploadStore(createFileSystem(c.env));
     const server = new Server({
       path: "/",
       datastore: store,
@@ -138,7 +141,7 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
         upload: Upload,
       ) {
         const length = Number(c.req.header("Content-Length"));
-        await store.fs.splice(
+        await store.fs.userOperations.splice(
           upload.storage!.path,
           body!,
           length,
@@ -146,7 +149,7 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
           constants.O_DIRECT,
         );
         upload.offset += length;
-        await store.fs.setXAttr(
+        await store.fs.userOperations.setXAttr(
           upload.storage!.path,
           `${sessionKey}:${upload.id}`,
           String(upload.offset),
