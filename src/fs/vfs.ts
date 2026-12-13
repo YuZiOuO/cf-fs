@@ -6,6 +6,7 @@ import {
   resolve as resolvePath,
 } from "node:path/posix";
 import { setTimeout as delay } from "node:timers/promises";
+import { ExponentialBackoff, handleType, retry } from "cockatiel";
 import { Permission } from "unix-permissions";
 import {
   ConflictError,
@@ -40,15 +41,10 @@ type CachedMount = MountRecord & { sb?: SuperBlock };
 
 const ROOT_INDEX = 0;
 
-const CASSpin = async <Result>(fn: () => Promise<Result>) => {
-  while (true) {
-    try {
-      return await fn();
-    } catch (err) {
-      if (!(err instanceof ConflictError)) throw err;
-    }
-  }
-};
+const CASSpin = <Result>(fn: () => Promise<Result>) =>
+  retry(handleType(ConflictError), {
+    backoff: new ExponentialBackoff(),
+  }).execute(fn);
 
 export class VirtualFileSystem implements IVirtualFileSystem {
   private lockManager;

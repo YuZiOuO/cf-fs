@@ -44,6 +44,7 @@
     "@tus/server": "2.4.7",
     "cli-auth": "0.1.0-beta.0",
     "cloudflare": "^7.3.0",
+    "cockatiel": "^4.0.0",
     "commander": "^15.1.0",
     "hono": "^4.13.2",
     "ipull": "^4.0.3",

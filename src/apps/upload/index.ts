@@ -27,10 +27,10 @@ class UploadStore extends DataStore {
     const { temporary, target } = this.paths(id);
     for (const path of [temporary, target]) {
       try {
-        const value = await this.fs.getXAttr(path, sessionKey);
-        if (value) {
+        const attributes = await this.fs.listXAttrs(path);
+        if (attributes[sessionKey]) {
           const upload = (
-            JSON.parse(value) as Partial<
+            JSON.parse(attributes[sessionKey]) as Partial<
               Record<string, Pick<Upload, "size" | "metadata">>
             >
           )[id];
@@ -38,9 +38,7 @@ class UploadStore extends DataStore {
             return new Upload({
               ...upload,
               id,
-              offset: Number(
-                await this.fs.getXAttr(path, `${sessionKey}:${id}`),
-              ),
+              offset: Number(attributes[`${sessionKey}:${id}`] ?? 0),
               storage: { type: "cf-fs", path },
             });
         }
