@@ -60,9 +60,9 @@ export class DurableObjectSuperBlock implements SuperBlock {
   async getInode(i: number) {
     try {
       const directories = await (this.directories ??= this.state
-        .getDirectories()
+        .get("dir")
         .then((rows) => new Map(rows.map((row) => [row.idx, row]))));
-      const record = directories.get(i) ?? (await this.state.get(i));
+      const record = directories.get(i) ?? (await this.state.get(i)).at(0);
       if (!record) throw new InternalError(`inode ${i} not found`);
       return { inode: this.materialize(record), version: record.version };
     } catch (err) {
@@ -244,7 +244,7 @@ export class DurableObjectSuperBlockState extends DurableObject {
       const { sql } = this.ctx.storage;
       sql.exec(`
         CREATE TABLE IF NOT EXISTS inodes (
-          idx INTEGER PRIMARY KEY,
+          idx INTEGER PRIMARY KEY AUTOINCREMENT,
           kind TEXT NOT NULL,
           size INTEGER NOT NULL,
           permission TEXT NOT NULL,
@@ -336,20 +336,13 @@ export class DurableObjectSuperBlockState extends DurableObject {
     const { idx } = this.ctx.storage.sql
       .exec<{ idx: number }>(`SELECT last_insert_rowid() as idx`)
       .toArray()[0];
-    return this.get(idx)!;
+    return this.get(idx)[0];
   }
 
-  get(idx: number) {
-    return (
-      (this.ctx.storage.sql
-        .exec(`SELECT * FROM inodes WHERE idx = ?`, idx)
-        .toArray()[0] as InodeRow | undefined) ?? null
-    );
-  }
-
-  getDirectories() {
+  get(query: number | Inode["kind"]) {
+    const column = typeof query === "number" ? "idx" : "kind";
     return this.ctx.storage.sql
-      .exec(`SELECT * FROM inodes WHERE kind = 'dir'`)
+      .exec(`SELECT * FROM inodes WHERE ${column} = ?`, query)
       .toArray() as InodeRow[];
   }
 
@@ -468,7 +461,7 @@ export class DurableObjectSuperBlockState extends DurableObject {
     }
     const upload = this.readMultipart(index);
     if (!upload) return;
-    const record = this.get(index);
+    const [record] = this.get(index);
     if (!record) throw new InternalError(`inode ${index} not found`);
     const key = `content/${index}`;
     const [meta] = this.ctx.storage.sql
