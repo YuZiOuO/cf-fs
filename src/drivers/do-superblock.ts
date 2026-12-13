@@ -145,7 +145,7 @@ export class DurableObjectSuperBlock implements SuperBlock {
           read: async (offset, length) => {
             try {
               await ensureConfigured();
-              await this.state.finishMultipart(record.idx);
+              await this.state.completeMultipart(record.idx);
               if (record.size === 0 || (length !== undefined && length <= 0))
                 return new Response().body!;
               return (
@@ -170,7 +170,7 @@ export class DurableObjectSuperBlock implements SuperBlock {
                 (offset === 0 &&
                   (!this.store.multipart ||
                     size < this.store.multipart.minPartSize));
-              const { token, upload } = await this.state.beginMultipart(
+              const { token, upload } = await this.state.beginWrite(
                 record.idx,
                 {
                   size,
@@ -200,7 +200,7 @@ export class DurableObjectSuperBlock implements SuperBlock {
                 }
                 return size;
               } finally {
-                await this.state.endMultipart(record.idx, token, part);
+                await this.state.endWrite(record.idx, token, part);
               }
             } catch (err) {
               rethrow(err);
@@ -346,13 +346,13 @@ export class DurableObjectSuperBlockState extends DurableObject {
       .toArray() as InodeRow[];
   }
 
-  async beginMultipart(
+  async beginWrite(
     index: number,
     { size, offset, reset }: { size: number; offset: number; reset: boolean },
   ) {
     const token = crypto.randomUUID();
     const { promise, resolve } = Promise.withResolvers<void>();
-    const timer = setTimeout(() => this.endMultipart(index, token), 600_000);
+    const timer = setTimeout(() => this.endWrite(index, token), 600_000);
     this.active.set(token, {
       index,
       promise,
@@ -419,12 +419,12 @@ export class DurableObjectSuperBlockState extends DurableObject {
         upload: { uploadId: upload.uploadId, partSize: upload.partSize },
       };
     } catch (err) {
-      this.endMultipart(index, token);
+      this.endWrite(index, token);
       throw err;
     }
   }
 
-  endMultipart(
+  endWrite(
     index: number,
     token: string,
     part?: MultipartUpload["parts"][number],
@@ -454,7 +454,7 @@ export class DurableObjectSuperBlockState extends DurableObject {
     }
   }
 
-  async finishMultipart(index: number) {
+  async completeMultipart(index: number) {
     while (true) {
       const pending = [...this.active.values()].filter(
         (e) => e.index === index,
@@ -596,7 +596,7 @@ export class DurableObjectSuperBlockState extends DurableObject {
         reachable.has(inode) &&
         ![...this.active.values()].some((e) => e.index === inode)
       ) {
-        await this.finishMultipart(inode).catch((err) =>
+        await this.completeMultipart(inode).catch((err) =>
           console.warn("Multipart reconcile failed", inode, err),
         );
       }
