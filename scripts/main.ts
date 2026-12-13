@@ -129,9 +129,11 @@ program
   });
 
 program
-  .command("deploy <tag> <username> <password>")
-  .description("Create or update an instance with the current CLI version")
-  .action(async (tag: string, username: string, password: string) => {
+  .command("deploy <tag> [username] [password]")
+  .description(
+    "Create or update an instance; omitted credentials are preserved on updates",
+  )
+  .action(async (tag: string, username?: string, password?: string) => {
     const { url } = await client!.instances.deploy({ tag, username, password });
     console.log(`TAG\tURL\n${tag}\t${url}`);
   });

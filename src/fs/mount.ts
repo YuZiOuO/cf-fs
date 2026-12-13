@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Dentry, MountConfig } from "../drivers";
-import { isWithin } from "../path";
+import * as vPath from "../vPath";
 import { EBUSY, ENOENT } from "./errors";
 import type { MountRecord } from "./interface";
 
@@ -42,7 +42,7 @@ export class MountManager extends DurableObject {
       sql
         .exec<{ path: string }>("SELECT path FROM mounts WHERE path != ?", path)
         .toArray()
-        .some((m) => isWithin(m.path, path))
+        .some((m) => vPath.isWithin(m.path, path))
     ) {
       throw new EBUSY(path);
     }

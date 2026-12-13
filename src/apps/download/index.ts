@@ -4,7 +4,7 @@ import { createFileResponse } from "@remix-run/response/file";
 import { Hono } from "hono";
 import { contentType } from "mime-types";
 import { createFileSystem, ENOENT } from "../../fs";
-import { decodePath } from "../../path";
+import * as vPath from "../../vPath";
 
 const download = new Hono<{ Bindings: CloudflareBindings }>();
 
@@ -14,7 +14,7 @@ download.get("*", async (c, next) => {
 
   let path;
   try {
-    path = decodePath(requestUrl.pathname);
+    path = vPath.fromPathname(requestUrl.pathname);
   } catch {
     return c.text("Invalid path", 400);
   }
@@ -37,7 +37,7 @@ download.get("*", async (c, next) => {
         c.executionCtx.waitUntil(
           fs.userOperations
             .pread(path, start, end - start)
-            .then((body) => body.pipeTo(writable))
+            .then((body) => body?.pipeTo(writable) ?? writable.close())
             .catch((error) => writable.abort(error).catch(() => {})),
         );
         return readable as ReadableStream<Uint8Array<ArrayBuffer>>;

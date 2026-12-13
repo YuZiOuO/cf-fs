@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import webdav from "./apps/webdav";
 import browser from "./apps/browser";
 import download from "./apps/download";
-import multipart from "./apps/multipart";
+import upload from "./apps/upload";
 import mounts from "./apps/mounts";
 
 const rootAuth: MiddlewareHandler<{ Bindings: CloudflareBindings }> = (
@@ -37,7 +37,7 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
   .use("/__cf_fs/mounts/*", rootAuth)
   .route("/__cf_fs/mounts", mounts)
   .use("*", some(rootAuth, mtlsAuth, passwordAuth))
-  .route("/__cf_fs/multipart", multipart)
+  .route("/", upload)
   .route("/", download)
   .route("/", browser)
   .route("/", webdav);

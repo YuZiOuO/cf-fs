@@ -32,7 +32,7 @@ import {
   type VirtualFileSystem,
 } from "../../fs";
 import type { Stat } from "../../fs/interface";
-import { decodePath, toHref } from "../../path";
+import * as vPath from "../../vPath";
 
 const propertiesKey = "user.nephele.properties";
 const lockPrefix = "user.nephele.lock.";
@@ -46,7 +46,7 @@ type StoredLock = Omit<Lock, "resource" | "save" | "delete" | "date"> & {
 function resourcePath(url: URL, baseUrl: URL) {
   if (url.origin !== baseUrl.origin) throw new BadGatewayError();
   try {
-    return decodePath(url.pathname);
+    return vPath.fromPathname(url.pathname);
   } catch {
     throw new BadRequestError("Invalid path");
   }
@@ -138,7 +138,10 @@ class VfsResource implements Resource {
   getCanonicalName = () => Promise.resolve(basename(this.path));
   getCanonicalPath = () => Promise.resolve(this.path);
   getCanonicalUrl = async () =>
-    new URL(toHref(this.path, await this.isCollection()), this.baseUrl);
+    new URL(
+      vPath.toPathname(this.path, await this.isCollection()),
+      this.baseUrl,
+    );
   isCollection = () =>
     Promise.resolve(
       this.snapshot ? this.snapshot.kind === "dir" : this.collection,
@@ -153,7 +156,7 @@ class VfsResource implements Resource {
     return Promise.all(
       names.map((name) =>
         this.adapter.getResource(
-          new URL(toHref(join(this.path, name)), this.baseUrl),
+          new URL(vPath.toPathname(join(this.path, name)), this.baseUrl),
           this.baseUrl,
         ),
       ),
@@ -303,7 +306,7 @@ class VfsResource implements Resource {
     return path;
   }
 
-  getProperties() {
+  getProperties(): Promise<Properties> {
     const deadProperties = async () => {
       const value = await (
         this.adapter

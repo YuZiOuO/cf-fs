@@ -1,24 +1,15 @@
 import { Buffer } from "node:buffer";
 import { join } from "node:path/posix";
 import { Hono } from "hono";
-import { html as escapedHtml } from "hono/html";
-import { version } from "../../../package.json";
-import uploadScript from "../../../.wrangler/upload";
-import downloadScript from "../../../.wrangler/download";
+import { etag } from "hono/etag";
+import browserScript, { scriptPath } from "../../../.wrangler/browser";
 import { createFileSystem, ENOENT } from "../../fs";
-import { decodePath, toHref } from "../../path";
+import * as vPath from "../../vPath";
 
 const browser = new Hono<{ Bindings: CloudflareBindings }>();
-const NAME_WIDTH = 50;
 
-browser.get("/__cf_fs/upload.js", (c) =>
-  c.body(uploadScript, 200, {
-    "Content-Type": "text/javascript; charset=utf-8",
-  }),
-);
-
-browser.get("/__cf_fs/download.js", (c) =>
-  c.body(downloadScript, 200, {
+browser.get(scriptPath, etag(), (c) =>
+  c.body(browserScript, 200, {
     "Content-Type": "text/javascript; charset=utf-8",
   }),
 );
@@ -27,7 +18,7 @@ browser.get("*", async (c, next) => {
   const requestUrl = new URL(c.req.url);
   let path;
   try {
-    path = decodePath(requestUrl.pathname);
+    path = vPath.fromPathname(requestUrl.pathname);
   } catch {
     return c.text("Invalid path", 400);
   }
@@ -43,21 +34,23 @@ browser.get("*", async (c, next) => {
   if (stat.kind === "file") return next();
 
   if (path !== "/" && !requestUrl.pathname.endsWith("/"))
-    return c.redirect(`${toHref(path, true)}${requestUrl.search}`, 301);
+    return c.redirect(
+      `${vPath.toPathname(path, true)}${requestUrl.search}`,
+      301,
+    );
 
+  c.header("Vary", "Accept");
   const entries = (
     await Promise.all(
-      (await fs.userOperations.readdir(path))
-        .filter((name) => !name.startsWith("."))
-        .map(async (name) => {
-          const stat = await fs.userOperations.stat(join(path, name));
-          return {
-            name,
-            directory: stat.kind === "dir",
-            size: stat.size,
-            modifiedTime: stat.modifiedTime,
-          };
-        }),
+      (await fs.userOperations.readdir(path)).map(async (name) => {
+        const stat = await fs.userOperations.stat(join(path, name));
+        return {
+          name,
+          directory: stat.kind === "dir",
+          size: stat.size,
+          modifiedTime: stat.modifiedTime,
+        };
+      }),
     )
   ).sort(
     (a, b) =>
@@ -65,42 +58,13 @@ browser.get("*", async (c, next) => {
       Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)),
   );
 
-  const title = path === "/" ? "/" : `${path}/`;
-  return c.html(
-    escapedHtml`<html>\r
-<head><title>Index of ${title}</title></head>\r
-<body>\r
-<h1>Index of ${title}</h1><form id="upload">
-        <input type="file" name="files" aria-label="Files to upload" multiple required>
-        <button>Upload</button>
-        <output aria-live="polite"></output>
-      </form>\r
-<hr><pre><a href="../">../</a>\r
-${entries.map((entry) => {
-  const characters = Array.from(entry.name);
-  const truncated = characters.length > NAME_WIDTH;
-  const slash = entry.directory && characters.length < NAME_WIDTH ? "/" : "";
-  const shown = truncated
-    ? `${characters.slice(0, NAME_WIDTH - 3).join("")}..>`
-    : `${entry.name}${slash}`;
-  const href = `${encodeURIComponent(entry.name).replace(
-    /[!'()*]/g,
-    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
-  )}${entry.directory ? "/" : "?download"}`;
-  const [day, month, year, clock] = new Date(entry.modifiedTime)
-    .toUTCString()
-    .slice(5)
-    .split(" ");
-  return escapedHtml`<a href="${href}" data-size="${entry.size}">${shown}</a>${" ".repeat(
-    truncated ? 0 : NAME_WIDTH - characters.length - slash.length,
-  )} ${day}-${month}-${year} ${clock.slice(0, 5)} ${(entry.directory ? "-" : String(entry.size)).padStart(19)}\r\n`;
-})}</pre><hr><footer>cf-fs v${version}</footer>\r
-<script type="module" src="/__cf_fs/upload.js"></script>\r
-<script type="module" src="/__cf_fs/download.js"></script>\r
-</body>\r
+  if (c.req.header("Accept") === "application/json") return c.json(entries);
+
+  return c.html(`<html>\r
+<head><title></title><link rel="modulepreload" href="${scriptPath}"><script type="module" src="${scriptPath}"></script><script id="entries" type="application/json">${JSON.stringify(entries).replace(/</g, "\\u003c")}</script></head>\r
+<body></body>\r
 </html>\r
-`,
-  );
+`);
 });
 
 export default browser;
