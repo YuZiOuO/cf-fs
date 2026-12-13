@@ -414,7 +414,10 @@ export class DurableObjectSuperBlockState extends DurableObject {
         if (offset % upload.partSize !== 0 || size > upload.partSize)
           throw new InternalError(`invalid multipart offset ${offset}`);
       }
-      return { token, upload };
+      return {
+        token,
+        upload: { uploadId: upload.uploadId, partSize: upload.partSize },
+      };
     } catch (err) {
       this.endMultipart(index, token);
       throw err;
