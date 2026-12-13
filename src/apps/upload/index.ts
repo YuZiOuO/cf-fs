@@ -4,14 +4,15 @@ import { Hono } from "hono";
 import { constants } from "node:fs";
 import { dirname, join } from "node:path/posix";
 import { z } from "zod";
-import { createFileSystem, ENOENT, type IVirtualFileSystem } from "../../fs";
+import { ENOENT } from "../../fs/errors";
+import type { VirtualFileSystem } from "../../fs/interface";
 import * as shell from "../../shell";
 import * as vPath from "../../vPath";
 
 const sessionKey = "cf-fs-tus";
 
 class UploadStore extends DataStore {
-  constructor(readonly fs: IVirtualFileSystem) {
+  constructor(readonly fs: VirtualFileSystem) {
     super();
   }
 
@@ -54,7 +55,7 @@ class UploadStore extends DataStore {
   }
 }
 
-const app = new Hono<{ Bindings: CloudflareBindings }>()
+const app = new Hono<{ Bindings: { fs: VirtualFileSystem } }>()
   .onError((error, c) => {
     if (error instanceof ENOENT) return c.body(null, 404);
     throw error;
@@ -70,7 +71,7 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
     ),
     async (c) => {
       const { path, ends } = c.req.valid("json");
-      const store = new UploadStore(createFileSystem(c.env));
+      const store = new UploadStore(c.env.fs);
       const id = `${Buffer.from(vPath.fromPathname(path)).toString("base64url")}.${crypto.randomUUID()}`;
       const starts = [0, ...ends];
       const partials = ends.map((end, index) => {
@@ -103,14 +104,14 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
     },
   )
   .delete("/session/:id", async (c) => {
-    const store = new UploadStore(createFileSystem(c.env));
+    const store = new UploadStore(c.env.fs);
     await store.fs.userOperations.remove(
       store.paths(c.req.param("id")).temporary,
     );
     return c.body(null, 204);
   })
   .post("/", async (c) => {
-    const store = new UploadStore(createFileSystem(c.env));
+    const store = new UploadStore(c.env.fs);
     const [partialUrl] = c.req.header("Upload-Concat")!.slice(6).split(" ");
     const [id] = new URL(partialUrl).pathname.slice(1).split("~");
     const upload = await store.getUpload(id);
@@ -129,7 +130,7 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
   })
   // Hono matches HEAD requests against GET routes.
   .on(["GET", "PATCH"], "/:id", async (c) => {
-    const store = new UploadStore(createFileSystem(c.env));
+    const store = new UploadStore(c.env.fs);
     const server = new Server({
       path: "/",
       datastore: store,
@@ -161,10 +162,10 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
   });
 
 export type UploadAppType = typeof app;
-export default new Hono<{ Bindings: CloudflareBindings }>().all(
+export default new Hono<{ Variables: { fs: VirtualFileSystem } }>().all(
   "*",
   (c, next) =>
     c.req.header("Tus-Resumable")
-      ? app.fetch(c.req.raw, c.env, c.executionCtx)
+      ? app.fetch(c.req.raw, { fs: c.get("fs") }, c.executionCtx)
       : next(),
 );

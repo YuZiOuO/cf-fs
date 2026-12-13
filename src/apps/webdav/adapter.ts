@@ -28,9 +28,8 @@ import {
   EISDIR,
   ENOTDIR,
   ENOENT,
-  type VirtualFileSystem,
-} from "../../fs";
-import type { Stat } from "../../fs/interface";
+} from "../../fs/errors";
+import type { Stat, VirtualFileSystem } from "../../fs/interface";
 import * as shell from "../../shell";
 import * as vPath from "../../vPath";
 

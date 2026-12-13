@@ -1,12 +1,12 @@
-import { Buffer } from "node:buffer";
-import { join } from "node:path/posix";
 import { Hono } from "hono";
 import { etag } from "hono/etag";
 import browserScript, { scriptPath } from "../../../.wrangler/browser";
-import { createFileSystem, ENOENT } from "../../fs";
+import { ENOENT } from "../../fs/errors";
+import type { VirtualFileSystem } from "../../fs/interface";
+import { ls } from "../../shell";
 import * as vPath from "../../vPath";
 
-const browser = new Hono<{ Bindings: CloudflareBindings }>();
+const browser = new Hono<{ Variables: { fs: VirtualFileSystem } }>();
 
 browser.get(scriptPath, etag(), (c) =>
   c.body(browserScript, 200, {
@@ -23,7 +23,7 @@ browser.get("*", async (c, next) => {
     return c.text("Invalid path", 400);
   }
 
-  const fs = createFileSystem(c.env);
+  const fs = c.get("fs");
   let stat;
   try {
     stat = await fs.userOperations.stat(path);
@@ -40,22 +40,13 @@ browser.get("*", async (c, next) => {
     );
 
   c.header("Vary", "Accept");
-  const entries = (
-    await Promise.all(
-      (await fs.userOperations.readdir(path)).map(async (name) => {
-        const stat = await fs.userOperations.stat(join(path, name));
-        return {
-          name,
-          directory: stat.kind === "dir",
-          size: stat.size,
-          modifiedTime: stat.modifiedTime,
-        };
-      }),
-    )
-  ).sort(
-    (a, b) =>
-      Number(b.directory) - Number(a.directory) ||
-      Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)),
+  const entries = (await ls(fs, path)).map(
+    ({ name, kind, size, modifiedTime }) => ({
+      name,
+      directory: kind === "dir",
+      size,
+      modifiedTime,
+    }),
   );
 
   if (c.req.header("Accept") === "application/json") return c.json(entries);
