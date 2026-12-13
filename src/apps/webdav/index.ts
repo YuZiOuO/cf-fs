@@ -28,7 +28,7 @@ createServer(
       });
       return Promise.resolve(
         (state.adapter = new VfsAdapter(
-          createFileSystem(env).userOperations,
+          createFileSystem(env),
           request,
           state.input,
         )),
