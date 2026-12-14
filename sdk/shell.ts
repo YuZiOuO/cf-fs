@@ -1,11 +1,11 @@
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
-import type { RouterClient } from "@orpc/server";
+import { EventPublisher, eventIterator, type RouterClient } from "@orpc/server";
 import Cloudflare from "cloudflare";
 import { hc } from "hono/client";
-import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { basename } from "node:path/posix";
+import { createReadStream } from "node:fs";
+import { downloadFile } from "ipull";
 import { Upload } from "tus-js-client";
 import { z } from "zod";
 import { router as shellRouter, shellSchemas } from "../src/apps/shell";
@@ -300,6 +300,7 @@ export const shell = {
     }),
   upload: procedure
     .errors({
+      BAD_REQUEST: { status: 400 },
       INSTANCE_NOT_READY: { status: 412 },
       UPSTREAM_FAILED: { status: 502 },
     })
@@ -307,13 +308,20 @@ export const shell = {
       z.object({
         tag: z.string().min(1),
         path: z.string().min(1),
-        file: z.file(),
+        localPath: z.string().min(1),
       }),
     )
-    .output(z.void())
-    .handler(async ({ context, input, errors }) => {
+    .output(
+      eventIterator(z.object({ transferred: z.number(), total: z.number() })),
+    )
+    .handler(async function* ({ context, input, signal, errors }) {
+      signal?.throwIfAborted();
+      const file = Bun.file(input.localPath);
+      if (!(await file.exists()))
+        throw errors.BAD_REQUEST({
+          message: `Local file not found: ${input.localPath}`,
+        });
       const { baseUrl, rootToken } = await context.instance(input.tag);
-      const { file } = input;
       const pathname = vPath.toPathname(vPath.fromPathname(input.path));
       const count = Math.min(
         maxParallelUploads,
@@ -343,18 +351,16 @@ export const shell = {
         .slice(1)
         .split("~");
 
-      const { promise, resolve, reject } = Promise.withResolvers<void>();
-      let settled = false;
-      const fail = async (error: Error) => {
-        if (settled) return;
-        settled = true;
-        await upload.abort().catch(() => {});
-        await uploads.session[":id"]
-          .$delete({ param: { id: sessionId } })
-          .catch(() => {});
-        reject(error);
-      };
-      const upload = new Upload(file, {
+      const pub = new EventPublisher<{
+        p: { transferred: number; total: number };
+      }>();
+      const ac = new AbortController();
+      const sub = pub.subscribe("p", {
+        signal: signal ? AbortSignal.any([signal, ac.signal]) : ac.signal,
+      });
+      let ok = false;
+      const { promise: done, resolve, reject } = Promise.withResolvers<void>();
+      const upload = new Upload(createReadStream(input.localPath), {
         endpoint: new URL("/", baseUrl).href,
         headers: { Authorization: `Bearer ${rootToken}` },
         chunkSize,
@@ -363,36 +369,18 @@ export const shell = {
           start: ends[index - 1] ?? 0,
           end,
         })),
-        fileReader: {
-          openFile: (source: Blob | Buffer) => {
-            const size = source instanceof Blob ? source.size : source.length;
-            return Promise.resolve({
-              size,
-              slice: async (start: number, end: number) => {
-                const value =
-                  source instanceof Blob
-                    ? Buffer.from(await source.slice(start, end).arrayBuffer())
-                    : source.subarray(start, end);
-                return {
-                  value: Object.assign(value, { size: value.length }),
-                  done: end >= size,
-                };
-              },
-              close() {},
-            });
-          },
-        },
-        onError(error) {
-          void fail(
+        onProgress: (transferred, total) =>
+          pub.publish("p", { transferred, total }),
+        onError: (error) =>
+          reject(
             errors.UPSTREAM_FAILED({
               message: `Upload "${input.path}" failed: ${error.message}`,
               cause: error,
             }),
-          );
-        },
-        onSuccess() {
-          if (settled) return;
-          settled = true;
+          ),
+        onSuccess: () => {
+          ok = true;
+          pub.publish("p", { transferred: file.size, total: file.size });
           resolve();
         },
       });
@@ -404,8 +392,22 @@ export const shell = {
         urlStorageKey: "",
         parallelUploadUrls,
       });
+      const task = done.finally(() => ac.abort());
       upload.start();
-      await promise;
+      try {
+        yield { transferred: 0, total: file.size };
+        yield* sub;
+      } catch (err) {
+        if (!ac.signal.aborted) throw err;
+      } finally {
+        if (!ok) {
+          await upload.abort().catch(() => {});
+          await uploads.session[":id"]
+            .$delete({ param: { id: sessionId } })
+            .catch(() => {});
+        }
+      }
+      await task;
     }),
   download: procedure
     .errors({
@@ -416,30 +418,39 @@ export const shell = {
       z.object({
         tag: z.string().min(1),
         path: z.string().min(1),
-        range: z
-          .object({
-            start: z.number().int().nonnegative(),
-            end: z.number().int().nonnegative().optional(),
-          })
-          .optional(),
+        localPath: z.string().min(1),
       }),
     )
-    .output(z.file())
-    .handler(async ({ context, input }) => {
+    .output(
+      eventIterator(z.object({ transferred: z.number(), total: z.number() })),
+    )
+    .handler(async function* ({ context, input, signal }) {
+      signal?.throwIfAborted();
       const { baseUrl, rootToken } = await context.instance(input.tag);
-      const headers: Record<string, string> = {
-        Authorization: `Bearer ${rootToken}`,
-      };
-      if (input.range)
-        headers.Range = `bytes=${input.range.start}-${input.range.end ?? ""}`;
-      const response = await context.fetch(
-        `${baseUrl}${vPath.toPathname(vPath.fromPathname(input.path))}?download`,
-        { headers },
-        `Download "${input.path}"`,
-      );
-      return new File([await response.blob()], basename(input.path) || "file", {
-        type:
-          response.headers.get("content-type") ?? "application/octet-stream",
+      const d = await downloadFile({
+        url: `${baseUrl}${vPath.toPathname(vPath.fromPathname(input.path))}?download`,
+        savePath: input.localPath,
+        headers: { Authorization: `Bearer ${rootToken}` },
+        cliProgress: false,
       });
+      const pub = new EventPublisher<{
+        p: { transferred: number; total: number };
+      }>();
+      const ac = new AbortController();
+      const sub = pub.subscribe("p", {
+        signal: signal ? AbortSignal.any([signal, ac.signal]) : ac.signal,
+      });
+      d.on("progress", ({ transferredBytes, totalBytes }) =>
+        pub.publish("p", { transferred: transferredBytes, total: totalBytes }),
+      );
+      const task = d.download().finally(() => ac.abort());
+      try {
+        yield* sub;
+      } catch (err) {
+        if (!ac.signal.aborted) throw err;
+      } finally {
+        if (!ac.signal.aborted) await d.close(false).catch(() => {});
+      }
+      await task;
     }),
 };
