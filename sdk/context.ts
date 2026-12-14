@@ -2,6 +2,8 @@ import { ORPCError, os } from "@orpc/server";
 import Cloudflare from "cloudflare";
 import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { createHash } from "node:crypto";
+import workerBundle from "../dist/index.js" with { type: "file" };
+import wranglerConfig from "../wrangler.jsonc" with { type: "file" };
 
 export interface AuthContext {
   accountId: string;
@@ -26,8 +28,14 @@ export type WranglerConfig = Pick<
 export const workerName = (tag: string) =>
   `cf-fs-${createHash("sha256").update(tag).digest("hex").slice(0, 32)}`;
 
-export const asset = (name: "dist/index.js" | "wrangler.jsonc") =>
-  Bun.file(new URL(`../${name}`, import.meta.url));
+export const asset = (name: "dist/index.js" | "wrangler.jsonc") => {
+  switch (name) {
+    case "dist/index.js":
+      return Bun.file(workerBundle as string);
+    case "wrangler.jsonc":
+      return Bun.file(wranglerConfig as string);
+  }
+};
 
 export function createContext(options: ClientOptions) {
   const cache = new Map<
