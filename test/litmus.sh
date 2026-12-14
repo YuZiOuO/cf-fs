@@ -51,10 +51,10 @@ trap cleanup EXIT
 start_server
 wait_for_server
 curl --fail-with-body --silent --show-error \
-  -X POST "$base_url/__cf_fs/mounts" \
+  -X POST "$base_url/__cf_fs/shell/mount" \
   -H "Authorization: Bearer $litmus_root_token" \
   -H "Content-Type: application/json" \
-  -d '{"path":"/","config":{"type":"r2","binding":"BUCKET"}}'
+  -d '{"json":{"path":"/","config":{"type":"r2","binding":"BUCKET"}}}'
 litmus -k "$base_url/" "$litmus_username" "$litmus_password" 2>&1 |
   tee "$runtime_dir/litmus.log"
 if grep -Eq 'FAIL \(|OOPS unexpected test result' "$runtime_dir/litmus.log"; then

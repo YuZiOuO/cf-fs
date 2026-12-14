@@ -3,11 +3,12 @@ import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { createServer } from "nephele";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createFileSystem } from "../../fs";
+import type { VirtualFileSystem } from "../../fs/interface";
 import * as vPath from "../../vPath";
 import { VfsAdapter } from "./adapter";
 
 const streams = new AsyncLocalStorage<{
+  fs: VirtualFileSystem;
   input: ReadableStream<Uint8Array> | null;
   output?: ReadableStream<Uint8Array>;
   adapter?: VfsAdapter;
@@ -27,11 +28,7 @@ createServer(
         },
       });
       return Promise.resolve(
-        (state.adapter = new VfsAdapter(
-          createFileSystem(env),
-          request,
-          state.input,
-        )),
+        (state.adapter = new VfsAdapter(state.fs, request, state.input)),
       );
     },
     authenticator: {
@@ -45,16 +42,19 @@ createServer(
   .listen(port);
 const bridge = httpServerHandler(port);
 
-export default new Hono<{ Bindings: CloudflareBindings }>()
+export default new Hono<{
+  Bindings: CloudflareBindings;
+  Variables: { fs: VirtualFileSystem };
+}>()
   .delete("*", async (c, next) => {
     const path = vPath.fromPathname(new URL(c.req.url).pathname);
-    const mounts = await createFileSystem(c.env).listMounts();
+    const mounts = await c.get("fs").listMounts();
     if (mounts.some((m) => vPath.isWithin(m.path, path)))
       return c.text("Forbidden", 403);
     return next();
   })
   .all("*", (c) =>
-    streams.run({ input: c.req.raw.body }, async () => {
+    streams.run({ fs: c.get("fs"), input: c.req.raw.body }, async () => {
       const url = new URL(c.req.url);
       const headers = new Headers(c.req.raw.headers);
       headers.set("X-Forwarded-Proto", url.protocol.slice(0, -1));
@@ -65,7 +65,7 @@ export default new Hono<{ Bindings: CloudflareBindings }>()
           method: c.req.method,
           headers,
           body: c.req.method === "PUT" ? null : c.req.raw.body,
-        }),
+        }) as Request<unknown, IncomingRequestCfProperties>,
         c.env,
         c.executionCtx as ExecutionContext,
       );

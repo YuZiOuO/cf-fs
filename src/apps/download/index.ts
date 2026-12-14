@@ -3,10 +3,11 @@ import { LazyFile } from "@remix-run/lazy-file";
 import { createFileResponse } from "@remix-run/response/file";
 import { Hono } from "hono";
 import { contentType } from "mime-types";
-import { createFileSystem, ENOENT } from "../../fs";
+import { ENOENT } from "../../fs/errors";
+import type { VirtualFileSystem } from "../../fs/interface";
 import * as vPath from "../../vPath";
 
-const download = new Hono<{ Bindings: CloudflareBindings }>();
+const download = new Hono<{ Variables: { fs: VirtualFileSystem } }>();
 
 download.get("*", async (c, next) => {
   const requestUrl = new URL(c.req.url);
@@ -19,15 +20,15 @@ download.get("*", async (c, next) => {
     return c.text("Invalid path", 400);
   }
 
-  const fs = createFileSystem(c.env);
+  const fs = c.get("fs");
   let stat;
   try {
     stat = await fs.userOperations.stat(path);
   } catch (err) {
-    if (err instanceof ENOENT) return next();
+    if (err instanceof ENOENT) return c.text(err.message, 404);
     throw err;
   }
-  if (stat.kind !== "file") return next();
+  if (stat.kind !== "file") return c.text("Is a directory", 400);
 
   const file = new LazyFile(
     {

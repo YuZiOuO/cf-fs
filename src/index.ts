@@ -7,7 +7,8 @@ import webdav from "./apps/webdav";
 import browser from "./apps/browser";
 import download from "./apps/download";
 import upload from "./apps/upload";
-import mounts from "./apps/mounts";
+import shell from "./apps/shell";
+import { createFileSystem, type IVirtualFileSystem } from "./fs";
 
 const rootAuth: MiddlewareHandler<{ Bindings: CloudflareBindings }> = (
   c,
@@ -33,9 +34,16 @@ const passwordAuth: MiddlewareHandler<{ Bindings: CloudflareBindings }> = (
   next,
 ) => basicAuth({ username: c.env.USERNAME, password: c.env.PASSWORD })(c, next);
 
-const app = new Hono<{ Bindings: CloudflareBindings }>()
-  .use("/__cf_fs/mounts/*", rootAuth)
-  .route("/__cf_fs/mounts", mounts)
+const app = new Hono<{
+  Bindings: CloudflareBindings;
+  Variables: { fs: IVirtualFileSystem };
+}>()
+  .use("*", (c, next) => {
+    c.set("fs", createFileSystem(c.env));
+    return next();
+  })
+  .use("/__cf_fs/shell/*", rootAuth)
+  .route("/__cf_fs/shell", shell)
   .use("*", some(rootAuth, mtlsAuth, passwordAuth))
   .route("/", upload)
   .route("/", download)
