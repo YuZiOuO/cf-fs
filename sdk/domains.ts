@@ -40,7 +40,9 @@ export const domains = {
       const { cloudflare, account } = await context.cf();
       const { domains } = cloudflare.workers;
       const service = workerName(input.tag);
-      const { result: [bound] } = await domains.list({ ...account, hostname });
+      const {
+        result: [bound],
+      } = await domains.list({ ...account, hostname });
       const zone = bound
         ? { zone_id: bound.zone_id }
         : await findZone(hostname, { cloudflare, account });
@@ -48,7 +50,9 @@ export const domains = {
         throw errors.ZONE_NOT_FOUND({
           message: `No active Cloudflare zone for ${hostname}.`,
         });
-      const { certificateAuthorities: { hostnameAssociations } } = cloudflare;
+      const {
+        certificateAuthorities: { hostnameAssociations },
+      } = cloudflare;
       const hostnames = (await hostnameAssociations.get(zone)).hostnames ?? [];
       if (!hostnames.includes(hostname))
         await hostnameAssociations.update({
@@ -70,11 +74,15 @@ export const domains = {
       return { url: `https://${hostname}` };
     }),
 
-  detach: procedure.input(hostnameSchema).output(z.void())
+  detach: procedure
+    .input(hostnameSchema)
+    .output(z.void())
     .handler(async ({ context, input }) => {
       const hostname = input.hostname.toLowerCase();
       const { cloudflare, account } = await context.cf();
-      const { result: [bound] } = await cloudflare.workers.domains.list({
+      const {
+        result: [bound],
+      } = await cloudflare.workers.domains.list({
         ...account,
         hostname,
       });
@@ -115,8 +123,10 @@ export const domains = {
       );
       return {
         certificateId: certificate.id!,
-        pfxBase64: Buffer.from(forge.asn1.toDer(bundle).getBytes(), "latin1")
-          .toString("base64"),
+        pfxBase64: Buffer.from(
+          forge.asn1.toDer(bundle).getBytes(),
+          "latin1",
+        ).toString("base64"),
       };
     }),
 
@@ -155,41 +165,45 @@ export const domains = {
       CERT_NOT_FOUND: { status: 404 },
       CERT_HOST_MISMATCH: { status: 400 },
     })
-    .input(hostnameSchema.extend({
-      certificateId: z.string().min(1),
-    })).output(z.void()).handler(async ({ context, input, errors }) => {
-    const hostname = input.hostname.toLowerCase();
-    const cf = await context.cf();
-    const zone = await findZone(hostname, cf);
-    if (!zone)
-      throw errors.ZONE_NOT_FOUND({
-        message: `No active Cloudflare zone for ${hostname}.`,
-      });
-    const issuer = cf.cloudflare.clientCertificates;
-    const certificate = await issuer
-      .get(input.certificateId, zone)
-      .catch((error: unknown) => {
-        if (
-          error instanceof BadRequestError &&
-          error.errors.some(({ code }) => code === 1415)
-        )
-          throw errors.INVALID_CERT_ID({
-            message: `Invalid certificate ID "${input.certificateId}".`,
-          });
-        if (!(error instanceof NotFoundError)) throw error;
-      });
-    if (
-      !certificate ||
-      certificate.status !== "active" ||
-      Date.parse(certificate.expires_on!) <= Date.now()
+    .input(
+      hostnameSchema.extend({
+        certificateId: z.string().min(1),
+      }),
     )
-      throw errors.CERT_NOT_FOUND({
-        message: `No active certificate "${input.certificateId}" for ${hostname}.`,
-      });
-    if (certificate.common_name !== clientCommonName(hostname))
-      throw errors.CERT_HOST_MISMATCH({
-        message: `Certificate "${input.certificateId}" does not belong to ${hostname}.`,
-      });
-    await issuer.delete(input.certificateId, zone);
-  }),
+    .output(z.void())
+    .handler(async ({ context, input, errors }) => {
+      const hostname = input.hostname.toLowerCase();
+      const cf = await context.cf();
+      const zone = await findZone(hostname, cf);
+      if (!zone)
+        throw errors.ZONE_NOT_FOUND({
+          message: `No active Cloudflare zone for ${hostname}.`,
+        });
+      const issuer = cf.cloudflare.clientCertificates;
+      const certificate = await issuer
+        .get(input.certificateId, zone)
+        .catch((error: unknown) => {
+          if (
+            error instanceof BadRequestError &&
+            error.errors.some(({ code }) => code === 1415)
+          )
+            throw errors.INVALID_CERT_ID({
+              message: `Invalid certificate ID "${input.certificateId}".`,
+            });
+          if (!(error instanceof NotFoundError)) throw error;
+        });
+      if (
+        !certificate ||
+        certificate.status !== "active" ||
+        Date.parse(certificate.expires_on!) <= Date.now()
+      )
+        throw errors.CERT_NOT_FOUND({
+          message: `No active certificate "${input.certificateId}" for ${hostname}.`,
+        });
+      if (certificate.common_name !== clientCommonName(hostname))
+        throw errors.CERT_HOST_MISMATCH({
+          message: `Certificate "${input.certificateId}" does not belong to ${hostname}.`,
+        });
+      await issuer.delete(input.certificateId, zone);
+    }),
 };

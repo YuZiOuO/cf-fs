@@ -77,11 +77,7 @@ export async function touch(fs: VirtualFileSystem, path: string) {
     await fs.userOperations.stat(path);
   } catch (err) {
     if (!(err instanceof ENOENT)) throw err;
-    await fs.userOperations.splice(
-      path,
-      new Blob().stream() as ReadableStream<Uint8Array>,
-      0,
-    );
+    await fs.userOperations.splice(path, new Blob().stream(), 0);
   }
 }
 

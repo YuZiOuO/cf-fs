@@ -2,8 +2,6 @@ import { ORPCError, os } from "@orpc/server";
 import Cloudflare from "cloudflare";
 import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { createHash } from "node:crypto";
-import workerFile from "../dist/index.js" with { type: "file" };
-import wranglerFile from "../wrangler.jsonc" with { type: "file" };
 
 export interface AuthContext {
   accountId: string;
@@ -29,7 +27,7 @@ export const workerName = (tag: string) =>
   `cf-fs-${createHash("sha256").update(tag).digest("hex").slice(0, 32)}`;
 
 export const asset = (name: "dist/index.js" | "wrangler.jsonc") =>
-  Bun.file({ "dist/index.js": workerFile, "wrangler.jsonc": wranglerFile }[name]);
+  Bun.file(new URL(`../${name}`, import.meta.url));
 
 export function createContext(options: ClientOptions) {
   const cache = new Map<
@@ -40,7 +38,9 @@ export function createContext(options: ClientOptions) {
       rootToken: string;
       bindings: NonNullable<
         Awaited<
-          ReturnType<Cloudflare["workers"]["scripts"]["scriptAndVersionSettings"]["get"]>
+          ReturnType<
+            Cloudflare["workers"]["scripts"]["scriptAndVersionSettings"]["get"]
+          >
         >["bindings"]
       >;
     }

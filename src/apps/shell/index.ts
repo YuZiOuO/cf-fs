@@ -97,28 +97,36 @@ export const router = {
       permission: convert.number(entry.permission),
     })),
   ),
-  mkdir: procedure.input(shellSchemas.mkdir).handler(({ context, input }) =>
-    mkdir(context.fs, input.path, { recursive: input.recursive }),
-  ),
-  touch: procedure.input(shellSchemas.touch).handler(({ context, input }) =>
-    touch(context.fs, input.path),
-  ),
-  cp: procedure.input(shellSchemas.cp).handler(({ context, input }) =>
-    cp(context.fs, input.from, input.to, { recursive: input.recursive }),
-  ),
-  rm: procedure.input(shellSchemas.rm).handler(({ context, input }) =>
-    rm(context.fs, input.path, { recursive: input.recursive }),
-  ),
-  mv: procedure.input(shellSchemas.mv).handler(({ context, input }) =>
-    mv(context.fs, input.from, input.to),
-  ),
+  mkdir: procedure
+    .input(shellSchemas.mkdir)
+    .handler(({ context, input }) =>
+      mkdir(context.fs, input.path, { recursive: input.recursive }),
+    ),
+  touch: procedure
+    .input(shellSchemas.touch)
+    .handler(({ context, input }) => touch(context.fs, input.path)),
+  cp: procedure
+    .input(shellSchemas.cp)
+    .handler(({ context, input }) =>
+      cp(context.fs, input.from, input.to, { recursive: input.recursive }),
+    ),
+  rm: procedure
+    .input(shellSchemas.rm)
+    .handler(({ context, input }) =>
+      rm(context.fs, input.path, { recursive: input.recursive }),
+    ),
+  mv: procedure
+    .input(shellSchemas.mv)
+    .handler(({ context, input }) => mv(context.fs, input.from, input.to)),
   findmnt: procedure.handler(({ context }) => findmnt(context.fs)),
-  mount: procedure.input(shellSchemas.mount).handler(({ context, input }) =>
-    mount(context.fs, input.path, input.config),
-  ),
-  umount: procedure.input(shellSchemas.umount).handler(({ context, input }) =>
-    umount(context.fs, input.path),
-  ),
+  mount: procedure
+    .input(shellSchemas.mount)
+    .handler(({ context, input }) =>
+      mount(context.fs, input.path, input.config),
+    ),
+  umount: procedure
+    .input(shellSchemas.umount)
+    .handler(({ context, input }) => umount(context.fs, input.path)),
 };
 
 export default new Hono<{ Variables: { fs: VirtualFileSystem } }>().all(

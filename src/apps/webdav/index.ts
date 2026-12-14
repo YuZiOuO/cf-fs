@@ -28,11 +28,7 @@ createServer(
         },
       });
       return Promise.resolve(
-        (state.adapter = new VfsAdapter(
-          state.fs,
-          request,
-          state.input,
-        )),
+        (state.adapter = new VfsAdapter(state.fs, request, state.input)),
       );
     },
     authenticator: {
@@ -69,7 +65,7 @@ export default new Hono<{
           method: c.req.method,
           headers,
           body: c.req.method === "PUT" ? null : c.req.raw.body,
-        }),
+        }) as Request<unknown, IncomingRequestCfProperties>,
         c.env,
         c.executionCtx as ExecutionContext,
       );

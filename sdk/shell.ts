@@ -11,12 +11,7 @@ import { z } from "zod";
 import { router as shellRouter, shellSchemas } from "../src/apps/shell";
 import type { UploadAppType } from "../src/apps/upload";
 import * as vPath from "../src/vPath";
-import {
-  asset,
-  procedure,
-  type Context,
-  type WranglerConfig,
-} from "./context";
+import { asset, procedure, type Context, type WranglerConfig } from "./context";
 
 const chunkSize = 16 * 1024 * 1024;
 const maxParallelUploads = 6;
@@ -52,9 +47,12 @@ export const shell = {
       INSTANCE_NOT_READY: { status: 412 },
       ...shellRouter.mkdir["~orpc"].errorMap,
     })
-    .input(shellSchemas.mkdir.extend(tagField)).output(z.void())
+    .input(shellSchemas.mkdir.extend(tagField))
+    .output(z.void())
     .handler(async ({ context, input }) => {
-      await (await shellCall(context, input.tag)).mkdir({
+      await (
+        await shellCall(context, input.tag)
+      ).mkdir({
         path: input.path,
         recursive: input.recursive,
       });
@@ -64,9 +62,12 @@ export const shell = {
       INSTANCE_NOT_READY: { status: 412 },
       ...shellRouter.touch["~orpc"].errorMap,
     })
-    .input(shellSchemas.touch.extend(tagField)).output(z.void())
+    .input(shellSchemas.touch.extend(tagField))
+    .output(z.void())
     .handler(async ({ context, input }) => {
-      await (await shellCall(context, input.tag)).touch({
+      await (
+        await shellCall(context, input.tag)
+      ).touch({
         path: input.path,
       });
     }),
@@ -75,9 +76,12 @@ export const shell = {
       INSTANCE_NOT_READY: { status: 412 },
       ...shellRouter.cp["~orpc"].errorMap,
     })
-    .input(shellSchemas.cp.extend(tagField)).output(z.void())
+    .input(shellSchemas.cp.extend(tagField))
+    .output(z.void())
     .handler(async ({ context, input }) => {
-      await (await shellCall(context, input.tag)).cp({
+      await (
+        await shellCall(context, input.tag)
+      ).cp({
         from: input.from,
         to: input.to,
         recursive: input.recursive,
@@ -88,9 +92,12 @@ export const shell = {
       INSTANCE_NOT_READY: { status: 412 },
       ...shellRouter.rm["~orpc"].errorMap,
     })
-    .input(shellSchemas.rm.extend(tagField)).output(z.void())
+    .input(shellSchemas.rm.extend(tagField))
+    .output(z.void())
     .handler(async ({ context, input }) => {
-      await (await shellCall(context, input.tag)).rm({
+      await (
+        await shellCall(context, input.tag)
+      ).rm({
         path: input.path,
         recursive: input.recursive,
       });
@@ -100,9 +107,12 @@ export const shell = {
       INSTANCE_NOT_READY: { status: 412 },
       ...shellRouter.mv["~orpc"].errorMap,
     })
-    .input(shellSchemas.mv.extend(tagField)).output(z.void())
+    .input(shellSchemas.mv.extend(tagField))
+    .output(z.void())
     .handler(async ({ context, input }) => {
-      await (await shellCall(context, input.tag)).mv({
+      await (
+        await shellCall(context, input.tag)
+      ).mv({
         from: input.from,
         to: input.to,
       });
@@ -112,17 +122,22 @@ export const shell = {
       INSTANCE_NOT_READY: { status: 412 },
       ...shellRouter.findmnt["~orpc"].errorMap,
     })
-    .input(z.object(tagField)).output(z.array(z.discriminatedUnion("type", [
-    z.object({
-      path: z.string(),
-      type: z.literal("r2"),
-      binding: z.string(),
-      bucket: z.string(),
-    }),
-    shellSchemas.mount.shape.config.options[1]
-      .omit({ accessKeyId: true, accessKeySecret: true })
-      .extend({ path: z.string() }),
-  ])))
+    .input(z.object(tagField))
+    .output(
+      z.array(
+        z.discriminatedUnion("type", [
+          z.object({
+            path: z.string(),
+            type: z.literal("r2"),
+            binding: z.string(),
+            bucket: z.string(),
+          }),
+          shellSchemas.mount.shape.config.options[1]
+            .omit({ accessKeyId: true, accessKeySecret: true })
+            .extend({ path: z.string() }),
+        ]),
+      ),
+    )
     .handler(async ({ context, input }) => {
       const { bindings } = await context.instance(input.tag, { refresh: true });
       const records = await (await shellCall(context, input.tag)).findmnt();
@@ -139,7 +154,8 @@ export const shell = {
               path: record.path,
               type: "r2" as const,
               binding: record.config.binding,
-              bucket: r2Buckets.get(record.config.binding) ?? record.config.binding,
+              bucket:
+                r2Buckets.get(record.config.binding) ?? record.config.binding,
             }
           : {
               path: record.path,
@@ -156,26 +172,31 @@ export const shell = {
       INVALID_BUCKET_NAME: { status: 400 },
       ...shellRouter.mount["~orpc"].errorMap,
     })
-    .input(z.discriminatedUnion("type", [
-    shellSchemas.umount.extend(tagField).extend({
-      type: z.literal("r2"),
-      name: z.string().optional(),
-    }),
-    shellSchemas.mount.shape.config.options[1].extend({
-      tag: z.string().min(1),
-      path: z.string().min(1),
-    }),
-  ])).output(z.discriminatedUnion("type", [
-    z.object({
-      path: z.string(),
-      type: z.literal("r2"),
-      binding: z.string(),
-      bucket: z.string(),
-    }),
-    shellSchemas.mount.shape.config.options[1]
-      .omit({ accessKeyId: true, accessKeySecret: true })
-      .extend({ path: z.string() }),
-  ]))
+    .input(
+      z.discriminatedUnion("type", [
+        shellSchemas.umount.extend(tagField).extend({
+          type: z.literal("r2"),
+          name: z.string().optional(),
+        }),
+        shellSchemas.mount.shape.config.options[1].extend({
+          tag: z.string().min(1),
+          path: z.string().min(1),
+        }),
+      ]),
+    )
+    .output(
+      z.discriminatedUnion("type", [
+        z.object({
+          path: z.string(),
+          type: z.literal("r2"),
+          binding: z.string(),
+          bucket: z.string(),
+        }),
+        shellSchemas.mount.shape.config.options[1]
+          .omit({ accessKeyId: true, accessKeySecret: true })
+          .extend({ path: z.string() }),
+      ]),
+    )
     .handler(async ({ context, input, errors }) => {
       const { cloudflare, account } = await context.cf();
       const { bindings, worker } = await context.instance(input.tag, {
@@ -201,28 +222,35 @@ export const shell = {
         }
         await cloudflare.r2.buckets.lifecycle.update(bucket, {
           ...account,
-          rules: [{
-            id: "abort-incomplete-multipart",
-            enabled: true,
-            conditions: { prefix: "" },
-            abortMultipartUploadsTransition: {
-              condition: { type: "Age", maxAge: 24 * 60 * 60 },
+          rules: [
+            {
+              id: "abort-incomplete-multipart",
+              enabled: true,
+              conditions: { prefix: "" },
+              abortMultipartUploadsTransition: {
+                condition: { type: "Age", maxAge: 24 * 60 * 60 },
+              },
             },
-          }],
+          ],
         });
 
-        if (!bindings.some((b) => b.type === "r2_bucket" && b.name === binding)) {
+        if (
+          !bindings.some((b) => b.type === "r2_bucket" && b.name === binding)
+        ) {
           const { exports } = Bun.JSONC.parse(
             await asset("wrangler.jsonc").text(),
           ) as WranglerConfig;
           const form = new FormData();
-          form.set("settings", JSON.stringify({
-            exports,
-            bindings: [
-              ...bindings.map(({ name }) => ({ name, type: "inherit" })),
-              { name: binding, type: "r2_bucket", bucket_name: bucket },
-            ],
-          }));
+          form.set(
+            "settings",
+            JSON.stringify({
+              exports,
+              bindings: [
+                ...bindings.map(({ name }) => ({ name, type: "inherit" })),
+                { name: binding, type: "r2_bucket", bucket_name: bucket },
+              ],
+            }),
+          );
           await cloudflare.patch(
             `/accounts/${account.account_id}/workers/scripts/${worker}/settings`,
             { body: form },
@@ -261,9 +289,12 @@ export const shell = {
       INSTANCE_NOT_READY: { status: 412 },
       ...shellRouter.umount["~orpc"].errorMap,
     })
-    .input(shellSchemas.umount.extend(tagField)).output(z.void())
+    .input(shellSchemas.umount.extend(tagField))
+    .output(z.void())
     .handler(async ({ context, input }) => {
-      await (await shellCall(context, input.tag, { refresh: true })).umount({
+      await (
+        await shellCall(context, input.tag, { refresh: true })
+      ).umount({
         path: input.path,
       });
     }),
@@ -272,44 +303,49 @@ export const shell = {
       INSTANCE_NOT_READY: { status: 412 },
       UPSTREAM_FAILED: { status: 502 },
     })
-    .input(z.object({
-      tag: z.string().min(1),
-      path: z.string().min(1),
-      file: z.file(),
-    })).output(z.void()).handler(async ({ context, input, errors }) => {
-    const { baseUrl, rootToken } = await context.instance(input.tag);
-    const { file } = input;
-    const pathname = vPath.toPathname(vPath.fromPathname(input.path));
-    const count = Math.min(
-      maxParallelUploads,
-      Math.max(2, Math.ceil(file.size / chunkSize)),
-    );
-    const ends = Array.from({ length: count }, (_, index) =>
-      Math.min(
-        file.size,
-        Math.ceil(((index + 1) * file.size) / count / chunkSize) * chunkSize,
-      ),
-    );
-    const uploads = hc<UploadAppType>(baseUrl, {
-      headers: {
-        Authorization: `Bearer ${rootToken}`,
-        "Tus-Resumable": "1.0.0",
-      },
-      fetch: (req: RequestInfo | URL, init?: RequestInit) =>
-        context.fetch(req, init, `Upload session "${input.path}"`),
-    });
-    const sessionRes = await uploads.session.$post({
-      json: { path: pathname, ends },
-    });
-    const { parallelUploadUrls } = (await sessionRes.json()) as {
-      parallelUploadUrls: string[];
-    };
-    const [sessionId] = new URL(parallelUploadUrls[0]).pathname
-      .slice(1).split("~");
+    .input(
+      z.object({
+        tag: z.string().min(1),
+        path: z.string().min(1),
+        file: z.file(),
+      }),
+    )
+    .output(z.void())
+    .handler(async ({ context, input, errors }) => {
+      const { baseUrl, rootToken } = await context.instance(input.tag);
+      const { file } = input;
+      const pathname = vPath.toPathname(vPath.fromPathname(input.path));
+      const count = Math.min(
+        maxParallelUploads,
+        Math.max(2, Math.ceil(file.size / chunkSize)),
+      );
+      const ends = Array.from({ length: count }, (_, index) =>
+        Math.min(
+          file.size,
+          Math.ceil(((index + 1) * file.size) / count / chunkSize) * chunkSize,
+        ),
+      );
+      const uploads = hc<UploadAppType>(baseUrl, {
+        headers: {
+          Authorization: `Bearer ${rootToken}`,
+          "Tus-Resumable": "1.0.0",
+        },
+        fetch: (req: RequestInfo | URL, init?: RequestInit) =>
+          context.fetch(req, init, `Upload session "${input.path}"`),
+      });
+      const sessionRes = await uploads.session.$post({
+        json: { path: pathname, ends },
+      });
+      const { parallelUploadUrls } = (await sessionRes.json()) as {
+        parallelUploadUrls: string[];
+      };
+      const [sessionId] = new URL(parallelUploadUrls[0]).pathname
+        .slice(1)
+        .split("~");
 
-    await new Promise<void>((resolve, reject) => {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
       let settled = false;
-      const fail = async (error: unknown) => {
+      const fail = async (error: Error) => {
         if (settled) return;
         settled = true;
         await upload.abort().catch(() => {});
@@ -328,9 +364,9 @@ export const shell = {
           end,
         })),
         fileReader: {
-          openFile: async (source: Blob | Buffer) => {
+          openFile: (source: Blob | Buffer) => {
             const size = source instanceof Blob ? source.size : source.length;
-            return {
+            return Promise.resolve({
               size,
               slice: async (start: number, end: number) => {
                 const value =
@@ -343,7 +379,7 @@ export const shell = {
                 };
               },
               close() {},
-            };
+            });
           },
         },
         onError(error) {
@@ -369,34 +405,41 @@ export const shell = {
         parallelUploadUrls,
       });
       upload.start();
-    });
-  }),
+      await promise;
+    }),
   download: procedure
     .errors({
       INSTANCE_NOT_READY: { status: 412 },
       UPSTREAM_FAILED: { status: 502 },
     })
-    .input(z.object({
-    tag: z.string().min(1),
-    path: z.string().min(1),
-    range: z.object({
-      start: z.number().int().nonnegative(),
-      end: z.number().int().nonnegative().optional(),
-    }).optional(),
-  })).output(z.file()).handler(async ({ context, input }) => {
-    const { baseUrl, rootToken } = await context.instance(input.tag);
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${rootToken}`,
-    };
-    if (input.range)
-      headers.Range = `bytes=${input.range.start}-${input.range.end ?? ""}`;
-    const response = await context.fetch(
-      `${baseUrl}${vPath.toPathname(vPath.fromPathname(input.path))}?download`,
-      { headers },
-      `Download "${input.path}"`,
-    );
-    return new File([await response.blob()], basename(input.path) || "file", {
-      type: response.headers.get("content-type") ?? "application/octet-stream",
-    });
-  }),
+    .input(
+      z.object({
+        tag: z.string().min(1),
+        path: z.string().min(1),
+        range: z
+          .object({
+            start: z.number().int().nonnegative(),
+            end: z.number().int().nonnegative().optional(),
+          })
+          .optional(),
+      }),
+    )
+    .output(z.file())
+    .handler(async ({ context, input }) => {
+      const { baseUrl, rootToken } = await context.instance(input.tag);
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${rootToken}`,
+      };
+      if (input.range)
+        headers.Range = `bytes=${input.range.start}-${input.range.end ?? ""}`;
+      const response = await context.fetch(
+        `${baseUrl}${vPath.toPathname(vPath.fromPathname(input.path))}?download`,
+        { headers },
+        `Download "${input.path}"`,
+      );
+      return new File([await response.blob()], basename(input.path) || "file", {
+        type:
+          response.headers.get("content-type") ?? "application/octet-stream",
+      });
+    }),
 };

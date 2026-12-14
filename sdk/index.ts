@@ -10,7 +10,9 @@ export type { AuthContext, ClientOptions, Context } from "./context";
 
 export const sdkRouter = { instances, domains, shell };
 export type SdkClient = RouterClient<typeof sdkRouter>;
-export type Instance = Awaited<ReturnType<SdkClient["instances"]["list"]>>[number];
+export type Instance = Awaited<
+  ReturnType<SdkClient["instances"]["list"]>
+>[number];
 export type Mount = Awaited<ReturnType<SdkClient["shell"]["findmnt"]>>[number];
 export type LsEntry = Awaited<ReturnType<SdkClient["shell"]["ls"]>>[number];
 

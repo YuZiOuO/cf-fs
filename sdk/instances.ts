@@ -2,12 +2,7 @@ import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { randomBytes } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
-import {
-  asset,
-  procedure,
-  workerName,
-  type WranglerConfig,
-} from "./context";
+import { asset, procedure, workerName, type WranglerConfig } from "./context";
 
 const marker = "cf-fs-managed";
 const tagPrefix = "cf-fs-instance:";
@@ -20,7 +15,9 @@ export const instanceSchema = z.object({
 });
 
 export const instances = {
-  list: procedure.input(z.void()).output(z.array(instanceSchema))
+  list: procedure
+    .input(z.void())
+    .output(z.array(instanceSchema))
     .handler(async ({ context }) => {
       const { cloudflare, account } = await context.cf();
       const { scripts, subdomains, domains } = cloudflare.workers;
@@ -40,7 +37,10 @@ export const instances = {
         subdomains.get(account),
         domains.list(account),
       ]);
-      const domainsByWorker = Map.groupBy(domainBindings, ({ service }) => service);
+      const domainsByWorker = Map.groupBy(
+        domainBindings,
+        ({ service }) => service,
+      );
       return managed.map(({ id, tag }) => ({
         tag,
         worker: id,
@@ -52,92 +52,105 @@ export const instances = {
 
   deploy: procedure
     .errors({ CREDENTIALS_REQUIRED: { status: 400 } })
-    .input(z.object({
-      tag: z.string().min(1),
-      username: z.string().optional(),
-      password: z.string().optional(),
-    })).output(instanceSchema).handler(async ({ context, input, errors }) => {
-    const { tag, username, password } = input;
-    const { cloudflare, account } = await context.cf();
-    const { scripts } = cloudflare.workers;
-    const worker = workerName(tag);
-    const { result } = await scripts.list(account);
-    const exists = result.some(({ id }) => id === worker);
-    if (!exists && (username === undefined || password === undefined))
-      throw errors.CREDENTIALS_REQUIRED({
-        message: "Username and password are required when creating an instance.",
-      });
-    const existingBindings = exists
-      ? ((await scripts.scriptAndVersionSettings.get(worker, account)).bindings ?? [])
-      : [];
-    const existingR2Bindings = existingBindings.flatMap((binding) =>
-      binding.type === "r2_bucket"
-        ? [{
-            name: binding.name,
-            type: "r2_bucket" as const,
-            bucket_name: binding.bucket_name,
-          }]
-        : [],
-    );
-    const existingRootToken = existingBindings.find(
-      (binding) => binding.type === "plain_text" && binding.name === "ROOT_TOKEN",
-    );
-    const rootToken =
-      existingRootToken?.type === "plain_text" && existingRootToken.text
-        ? existingRootToken.text
-        : randomBytes(32).toString("hex");
-    const { durable_objects, ...config } = Bun.JSONC.parse(
-      await asset("wrangler.jsonc").text(),
-    ) as WranglerConfig;
-
-    const form = new FormData();
-    form.set(
-      "index.js",
-      new Blob([asset("dist/index.js")], {
-        type: "application/javascript+module",
+    .input(
+      z.object({
+        tag: z.string().min(1),
+        username: z.string().optional(),
+        password: z.string().optional(),
       }),
-      "index.js",
-    );
-    form.set("metadata", JSON.stringify({
-      compatibility_date: config.compatibility_date,
-      compatibility_flags: config.compatibility_flags,
-      exports: config.exports,
-      observability: config.observability,
-      placement: config.placement,
-      main_module: "index.js",
-      tags: [marker, `${tagPrefix}${tag}`],
-      bindings: [
-        ...durable_objects.bindings.map((binding) => ({
-          ...binding,
-          type: "durable_object_namespace" as const,
-        })),
-        ...existingR2Bindings,
-        { name: "ROOT_TOKEN", type: "plain_text", text: rootToken },
-        ...Object.entries({ USERNAME: username, PASSWORD: password }).map(
-          ([name, text]) =>
-            text === undefined
-              ? { name, type: "inherit" as const }
-              : { name, type: "secret_text" as const, text },
-        ),
-      ],
-    } satisfies ScriptUpdateParams.Metadata));
-    const { subdomain } = await cloudflare.workers.subdomains.get(account);
-    await cloudflare.put(
-      `/accounts/${account.account_id}/workers/scripts/${worker}`,
-      { body: form },
-    );
-    await scripts.subdomain.create(worker, { ...account, enabled: true });
-    context.invalidate(tag);
-    const { result: domainBindings } = await cloudflare.workers.domains.list(account);
-    return {
-      tag,
-      worker,
-      url: `https://${worker}.${subdomain}.workers.dev`,
-      customDomains: domainBindings
-        .filter(({ service }) => service === worker)
-        .map(({ hostname }) => hostname),
-    };
-  }),
+    )
+    .output(instanceSchema)
+    .handler(async ({ context, input, errors }) => {
+      const { tag, username, password } = input;
+      const { cloudflare, account } = await context.cf();
+      const { scripts } = cloudflare.workers;
+      const worker = workerName(tag);
+      const { result } = await scripts.list(account);
+      const exists = result.some(({ id }) => id === worker);
+      if (!exists && (username === undefined || password === undefined))
+        throw errors.CREDENTIALS_REQUIRED({
+          message:
+            "Username and password are required when creating an instance.",
+        });
+      const existingBindings = exists
+        ? ((await scripts.scriptAndVersionSettings.get(worker, account))
+            .bindings ?? [])
+        : [];
+      const existingR2Bindings = existingBindings.flatMap((binding) =>
+        binding.type === "r2_bucket"
+          ? [
+              {
+                name: binding.name,
+                type: "r2_bucket" as const,
+                bucket_name: binding.bucket_name,
+              },
+            ]
+          : [],
+      );
+      const existingRootToken = existingBindings.find(
+        (binding) =>
+          binding.type === "plain_text" && binding.name === "ROOT_TOKEN",
+      );
+      const rootToken =
+        existingRootToken?.type === "plain_text" && existingRootToken.text
+          ? existingRootToken.text
+          : randomBytes(32).toString("hex");
+      const { durable_objects, ...config } = Bun.JSONC.parse(
+        await asset("wrangler.jsonc").text(),
+      ) as WranglerConfig;
+
+      const form = new FormData();
+      form.set(
+        "index.js",
+        new Blob([asset("dist/index.js")], {
+          type: "application/javascript+module",
+        }),
+        "index.js",
+      );
+      form.set(
+        "metadata",
+        JSON.stringify({
+          compatibility_date: config.compatibility_date,
+          compatibility_flags: config.compatibility_flags,
+          exports: config.exports,
+          observability: config.observability,
+          placement: config.placement,
+          main_module: "index.js",
+          tags: [marker, `${tagPrefix}${tag}`],
+          bindings: [
+            ...durable_objects.bindings.map((binding) => ({
+              ...binding,
+              type: "durable_object_namespace" as const,
+            })),
+            ...existingR2Bindings,
+            { name: "ROOT_TOKEN", type: "plain_text", text: rootToken },
+            ...Object.entries({ USERNAME: username, PASSWORD: password }).map(
+              ([name, text]) =>
+                text === undefined
+                  ? { name, type: "inherit" as const }
+                  : { name, type: "secret_text" as const, text },
+            ),
+          ],
+        } satisfies ScriptUpdateParams.Metadata),
+      );
+      const { subdomain } = await cloudflare.workers.subdomains.get(account);
+      await cloudflare.put(
+        `/accounts/${account.account_id}/workers/scripts/${worker}`,
+        { body: form },
+      );
+      await scripts.subdomain.create(worker, { ...account, enabled: true });
+      context.invalidate(tag);
+      const { result: domainBindings } =
+        await cloudflare.workers.domains.list(account);
+      return {
+        tag,
+        worker,
+        url: `https://${worker}.${subdomain}.workers.dev`,
+        customDomains: domainBindings
+          .filter(({ service }) => service === worker)
+          .map(({ hostname }) => hostname),
+      };
+    }),
 
   destroy: procedure
     .errors({
@@ -145,7 +158,8 @@ export const instances = {
       R2_CLEANUP_FAILED: { status: 502 },
     })
     .input(z.object({ tag: z.string().min(1) }))
-    .output(z.void()).handler(async ({ context, input, errors }) => {
+    .output(z.void())
+    .handler(async ({ context, input, errors }) => {
       const { tag } = input;
       const { cloudflare, account } = await context.cf();
       const { scripts } = cloudflare.workers;
@@ -155,21 +169,29 @@ export const instances = {
         ...account,
         tags: `${marker}:yes`,
       });
-      if (!result.some(
-        ({ id, tags }) => id === worker && tags?.includes(`${tagPrefix}${tag}`),
-      ))
+      if (
+        !result.some(
+          ({ id, tags }) =>
+            id === worker && tags?.includes(`${tagPrefix}${tag}`),
+        )
+      )
         throw errors.INSTANCE_NOT_FOUND({
           message: `No managed instance found for tag "${tag}".`,
         });
 
-      const { bindings } = await scripts.scriptAndVersionSettings.get(worker, account);
+      const { bindings } = await scripts.scriptAndVersionSettings.get(
+        worker,
+        account,
+      );
       const managedBuckets = [
-        ...new Set((bindings ?? []).flatMap((binding) =>
-          binding.type === "r2_bucket" &&
-          binding.bucket_name.startsWith(`${worker}-`)
-            ? [binding.bucket_name]
-            : [],
-        )),
+        ...new Set(
+          (bindings ?? []).flatMap((binding) =>
+            binding.type === "r2_bucket" &&
+            binding.bucket_name.startsWith(`${worker}-`)
+              ? [binding.bucket_name]
+              : [],
+          ),
+        ),
       ];
 
       await scripts.delete(worker, account);

@@ -259,9 +259,11 @@ domain
   .command("sign <hostname>")
   .description("Issue a client certificate and save it as a .pfx file")
   .action(async (hostname: string) => {
-    const { certificateId, pfxBase64 } = await client!.domains.issueCertificate({
-      hostname,
-    });
+    const { certificateId, pfxBase64 } = await client!.domains.issueCertificate(
+      {
+        hostname,
+      },
+    );
     const output = `${hostname.toLowerCase()}-${certificateId}.pfx`;
     try {
       await writeFile(output, Buffer.from(pfxBase64, "base64"), {
@@ -321,7 +323,9 @@ program
             });
           throw err;
         }
-        const accountId = (await readFile(accountFile, "utf8").catch(() => "")).trim();
+        const accountId = (
+          await readFile(accountFile, "utf8").catch(() => "")
+        ).trim();
         if (!accountId)
           throw new ORPCError("UNAUTHORIZED", {
             defined: true,
@@ -357,8 +361,9 @@ program
           .input(z.void())
           .output(z.object({ url: z.string().nullable() }))
           .handler(({ errors }) => {
-            const { promise, resolve, reject } =
-              Promise.withResolvers<{ url: string | null }>();
+            const { promise, resolve, reject } = Promise.withResolvers<{
+              url: string | null;
+            }>();
             let sent = false;
             void (async () => {
               try {
@@ -368,8 +373,9 @@ program
                     resolve({ url });
                   },
                 });
-                const { cloudflare } = await rpcClient.context.cf().catch(
-                  async () => ({
+                const { cloudflare } = await rpcClient.context
+                  .cf()
+                  .catch(async () => ({
                     cloudflare: new Cloudflare({
                       apiToken: await auth.getToken(),
                       apiKey: null,
@@ -378,8 +384,7 @@ program
                       baseURL: "https://api.cloudflare.com/client/v4",
                       maxRetries: 0,
                     }),
-                  }),
-                );
+                  }));
                 const accounts = await Array.fromAsync(
                   cloudflare.accounts.list(),
                 );
@@ -430,10 +435,7 @@ program
 
     if (schema) {
       const [{ OpenAPIGenerator }, { ZodToJsonSchemaConverter }] =
-        await Promise.all([
-          import("@orpc/openapi"),
-          import("@orpc/zod/zod4"),
-        ]);
+        await Promise.all([import("@orpc/openapi"), import("@orpc/zod/zod4")]);
       const spec = await new OpenAPIGenerator({
         schemaConverters: [new ZodToJsonSchemaConverter()],
       }).generate(router, {
@@ -468,10 +470,9 @@ program
       `${JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token })}\n`,
     );
     try {
-      for await (const _ of process.stdin) {
-      }
+      await Bun.stdin.stream().pipeTo(new WritableStream());
     } finally {
-      server.stop(true);
+      await server.stop(true);
       process.exit(0);
     }
   });
