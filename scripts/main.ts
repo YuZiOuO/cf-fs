@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 
 import { CliAuthError, createCliAuth, fileLock, fileStorage } from "cli-auth";
-import { Command } from "commander";
 import Cloudflare from "cloudflare";
+import { Command } from "commander";
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -16,6 +16,7 @@ const credentialsDir = join(
   "cf-fs",
   createHash("sha256").update(clientId).digest("hex"),
 );
+const accountFile = join(credentialsDir, "account");
 const auth = createCliAuth({
   strategy: "authorization-code",
   clientId,
@@ -71,9 +72,7 @@ program
       terminal.close();
       if (!(index in accounts)) throw new Error("Invalid account selection.");
     }
-    await writeFile(join(credentialsDir, "account"), accounts[index].id, {
-      mode: 0o600,
-    });
+    await writeFile(accountFile, accounts[index].id, { mode: 0o600 });
     console.log("Logged in to Cloudflare.");
   });
 
@@ -82,6 +81,9 @@ program
   .description("Log out of Cloudflare")
   .action(async () => {
     await auth.logout();
+    await unlink(accountFile).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
     console.log("Logged out of Cloudflare.");
   });
 
@@ -100,13 +102,10 @@ program.hook("preAction", (_program, command) => {
           command.error("Run `cf-fs login` to authorize access to Cloudflare.");
         throw error;
       }
-      const accountId = await readFile(
-        join(credentialsDir, "account"),
-        "utf8",
-      ).catch(() => {
+      const accountId = await readFile(accountFile, "utf8").catch(() => {
         throw new Error("No account selected. Run `cf-fs login` again.");
       });
-      return { accountId, token };
+      return { accountId: accountId.trim(), token };
     },
   });
 });
@@ -142,7 +141,7 @@ program
   .command("destroy <tag>")
   .description("Delete an instance and its managed R2 data")
   .action(async (tag: string) => {
-    await client!.instances.destroy(tag);
+    await client!.instances.destroy({ tag });
     console.log(`Destroyed ${tag}`);
   });
 
@@ -156,7 +155,7 @@ mount
   .command("list <tag>")
   .description("List mounted storage backends for an instance")
   .action(async (tag: string) => {
-    const records = await client!.mounts.list(tag);
+    const records = await client!.shell.findmnt({ tag });
     if (records.length === 0) {
       console.log("No mounts configured.");
       return;
@@ -177,7 +176,7 @@ mount
     "Mount a managed R2 bucket (creates bucket and binding if needed)",
   )
   .action(async (tag: string, path: string, name: string = "default") => {
-    const { bucket } = await client!.mounts.mount({
+    const { bucket } = await client!.shell.mount({
       tag,
       path,
       type: "r2",
@@ -208,7 +207,7 @@ mount
         region?: string;
       },
     ) => {
-      await client!.mounts.mount({ tag, path, type: "s3", ...options });
+      await client!.shell.mount({ tag, path, type: "s3", ...options });
       console.log(
         `Mounted s3:${options.endpoint}/${options.bucket} at ${path}`,
       );
@@ -219,7 +218,7 @@ mount
   .command("remove <tag> <path>")
   .description("Unmount a path (keeps bucket and SuperBlock data intact)")
   .action(async (tag: string, path: string) => {
-    await client!.mounts.unmount({ tag, path });
+    await client!.shell.umount({ tag, path });
     console.log(`Unmounted ${path}`);
   });
 
@@ -253,12 +252,15 @@ domain
   .command("sign <hostname>")
   .description("Issue a client certificate and save it as a .pfx file")
   .action(async (hostname: string) => {
-    const { certificateId, pfx } = await client!.domains.issueCertificate({
+    const { certificateId, pfxBase64 } = await client!.domains.issueCertificate({
       hostname,
     });
     const output = `${hostname.toLowerCase()}-${certificateId}.pfx`;
     try {
-      await writeFile(output, pfx, { flag: "wx", mode: 0o600 });
+      await writeFile(output, Buffer.from(pfxBase64, "base64"), {
+        flag: "wx",
+        mode: 0o600,
+      });
     } catch (error) {
       await client!.domains
         .revokeCertificate({ hostname, certificateId })

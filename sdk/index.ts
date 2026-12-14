@@ -1,54 +1,36 @@
-import { Context } from "./context";
-import { CfFsError, type CfFsErrorCode } from "./errors";
-import { Domains } from "./domains";
-import { Instances } from "./instances";
-import { Mounts } from "./mounts";
-import type * as Types from "./types";
+import { createRouterClient, ORPCError, type RouterClient } from "@orpc/server";
+import { createContext, type ClientOptions, type Context } from "./context";
+import { domains } from "./domains";
+import { instances } from "./instances";
+import { shell } from "./shell";
+
+export { ORPCError };
+export { createContext } from "./context";
+export type { AuthContext, ClientOptions, Context } from "./context";
+
+export const sdkRouter = { instances, domains, shell };
+export type SdkClient = RouterClient<typeof sdkRouter>;
+export type Instance = Awaited<ReturnType<SdkClient["instances"]["list"]>>[number];
+export type Mount = Awaited<ReturnType<SdkClient["shell"]["findmnt"]>>[number];
 
 export class CfFs {
-  static readonly Error = CfFsError;
+  static readonly Error = ORPCError;
+  readonly context: Context;
+  readonly instances: SdkClient["instances"];
+  readonly domains: SdkClient["domains"];
+  readonly shell: SdkClient["shell"];
 
-  readonly instances: Instances;
-  readonly mounts: Mounts;
-  readonly domains: Domains;
-
-  constructor(options: Types.ClientOptions) {
-    const ctx = new Context(options);
-    this.instances = new Instances(ctx);
-    this.mounts = new Mounts(ctx);
-    this.domains = new Domains(ctx);
+  constructor(options: ClientOptions) {
+    this.context = createContext(options);
+    const client = createRouterClient(sdkRouter, { context: this.context });
+    this.instances = client.instances;
+    this.domains = client.domains;
+    this.shell = client.shell;
   }
 }
 
-export type { CfFsErrorCode } from "./errors";
-
 export declare namespace CfFs {
-  export type Options = Types.ClientOptions;
-  export type AuthContext = Types.AuthContext;
-  export type Instance = Types.Instance;
-  export type DeployOptions = Types.DeployOptions;
-  export type InstanceOperations = Types.InstanceOperations;
-  export type Mount = Types.Mount;
-  export type MountOptions = Types.MountOptions;
-  export type MountOperations = Types.MountOperations;
-  export type UnmountOptions = Types.UnmountOptions;
-  export type Certificate = Types.Certificate;
-  export type DomainOperations = Types.DomainOperations;
-  export type ErrorCode = CfFsErrorCode;
+  export type Options = ClientOptions;
 }
-
-export type {
-  AuthContext,
-  Certificate,
-  ClientOptions,
-  DeployOptions,
-  DomainOperations,
-  Instance,
-  InstanceOperations,
-  Mount,
-  MountOperations,
-  MountOptions,
-  UnmountOptions,
-} from "./types";
 
 export default CfFs;
