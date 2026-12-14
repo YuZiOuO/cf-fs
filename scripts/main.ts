@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { z } from "zod";
+import pkg from "../package.json" with { type: "json" };
 import { CfFs, sdkRouter } from "../sdk";
 
 const clientId = "71ae241f48b639966dc6f9a4ebe832c4";
@@ -36,7 +37,7 @@ const auth = createCliAuth({
   ),
 });
 
-const program = new Command("cf-fs");
+const program = new Command("cf-fs").version(pkg.version);
 let client: CfFs | undefined;
 
 program.commandsGroup("Account:");
