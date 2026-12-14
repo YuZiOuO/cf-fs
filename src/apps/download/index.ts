@@ -25,10 +25,10 @@ download.get("*", async (c, next) => {
   try {
     stat = await fs.userOperations.stat(path);
   } catch (err) {
-    if (err instanceof ENOENT) return next();
+    if (err instanceof ENOENT) return c.text(err.message, 404);
     throw err;
   }
-  if (stat.kind !== "file") return next();
+  if (stat.kind !== "file") return c.text("Is a directory", 400);
 
   const file = new LazyFile(
     {
