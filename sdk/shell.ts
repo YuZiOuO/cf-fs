@@ -2,9 +2,15 @@ import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
 import type { RouterClient } from "@orpc/server";
 import Cloudflare from "cloudflare";
+import { hc } from "hono/client";
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
+import { basename } from "node:path/posix";
+import { Upload } from "tus-js-client";
 import { z } from "zod";
 import { router as shellRouter, shellSchemas } from "../src/apps/shell";
+import type { UploadAppType } from "../src/apps/upload";
+import * as vPath from "../src/vPath";
 import {
   asset,
   procedure,
@@ -12,6 +18,8 @@ import {
   type WranglerConfig,
 } from "./context";
 
+const chunkSize = 16 * 1024 * 1024;
+const maxParallelUploads = 6;
 const tagField = { tag: z.string().min(1) };
 
 async function shellCall(
@@ -29,6 +37,76 @@ async function shellCall(
 }
 
 export const shell = {
+  ls: procedure
+    .errors({
+      INSTANCE_NOT_READY: { status: 412 },
+      ...shellRouter.ls["~orpc"].errorMap,
+    })
+    .input(shellSchemas.ls.extend(tagField))
+    .output(z.array(shellSchemas.lsEntry))
+    .handler(async ({ context, input }) =>
+      (await shellCall(context, input.tag)).ls({ path: input.path }),
+    ),
+  mkdir: procedure
+    .errors({
+      INSTANCE_NOT_READY: { status: 412 },
+      ...shellRouter.mkdir["~orpc"].errorMap,
+    })
+    .input(shellSchemas.mkdir.extend(tagField)).output(z.void())
+    .handler(async ({ context, input }) => {
+      await (await shellCall(context, input.tag)).mkdir({
+        path: input.path,
+        recursive: input.recursive,
+      });
+    }),
+  touch: procedure
+    .errors({
+      INSTANCE_NOT_READY: { status: 412 },
+      ...shellRouter.touch["~orpc"].errorMap,
+    })
+    .input(shellSchemas.touch.extend(tagField)).output(z.void())
+    .handler(async ({ context, input }) => {
+      await (await shellCall(context, input.tag)).touch({
+        path: input.path,
+      });
+    }),
+  cp: procedure
+    .errors({
+      INSTANCE_NOT_READY: { status: 412 },
+      ...shellRouter.cp["~orpc"].errorMap,
+    })
+    .input(shellSchemas.cp.extend(tagField)).output(z.void())
+    .handler(async ({ context, input }) => {
+      await (await shellCall(context, input.tag)).cp({
+        from: input.from,
+        to: input.to,
+        recursive: input.recursive,
+      });
+    }),
+  rm: procedure
+    .errors({
+      INSTANCE_NOT_READY: { status: 412 },
+      ...shellRouter.rm["~orpc"].errorMap,
+    })
+    .input(shellSchemas.rm.extend(tagField)).output(z.void())
+    .handler(async ({ context, input }) => {
+      await (await shellCall(context, input.tag)).rm({
+        path: input.path,
+        recursive: input.recursive,
+      });
+    }),
+  mv: procedure
+    .errors({
+      INSTANCE_NOT_READY: { status: 412 },
+      ...shellRouter.mv["~orpc"].errorMap,
+    })
+    .input(shellSchemas.mv.extend(tagField)).output(z.void())
+    .handler(async ({ context, input }) => {
+      await (await shellCall(context, input.tag)).mv({
+        from: input.from,
+        to: input.to,
+      });
+    }),
   findmnt: procedure
     .errors({
       INSTANCE_NOT_READY: { status: 412 },
@@ -189,4 +267,136 @@ export const shell = {
         path: input.path,
       });
     }),
+  upload: procedure
+    .errors({
+      INSTANCE_NOT_READY: { status: 412 },
+      UPSTREAM_FAILED: { status: 502 },
+    })
+    .input(z.object({
+      tag: z.string().min(1),
+      path: z.string().min(1),
+      file: z.file(),
+    })).output(z.void()).handler(async ({ context, input, errors }) => {
+    const { baseUrl, rootToken } = await context.instance(input.tag);
+    const { file } = input;
+    const pathname = vPath.toPathname(vPath.fromPathname(input.path));
+    const count = Math.min(
+      maxParallelUploads,
+      Math.max(2, Math.ceil(file.size / chunkSize)),
+    );
+    const ends = Array.from({ length: count }, (_, index) =>
+      Math.min(
+        file.size,
+        Math.ceil(((index + 1) * file.size) / count / chunkSize) * chunkSize,
+      ),
+    );
+    const uploads = hc<UploadAppType>(baseUrl, {
+      headers: {
+        Authorization: `Bearer ${rootToken}`,
+        "Tus-Resumable": "1.0.0",
+      },
+      fetch: (req: RequestInfo | URL, init?: RequestInit) =>
+        context.fetch(req, init, `Upload session "${input.path}"`),
+    });
+    const sessionRes = await uploads.session.$post({
+      json: { path: pathname, ends },
+    });
+    const { parallelUploadUrls } = (await sessionRes.json()) as {
+      parallelUploadUrls: string[];
+    };
+    const [sessionId] = new URL(parallelUploadUrls[0]).pathname
+      .slice(1).split("~");
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const fail = async (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        await upload.abort().catch(() => {});
+        await uploads.session[":id"]
+          .$delete({ param: { id: sessionId } })
+          .catch(() => {});
+        reject(error);
+      };
+      const upload = new Upload(file, {
+        endpoint: new URL("/", baseUrl).href,
+        headers: { Authorization: `Bearer ${rootToken}` },
+        chunkSize,
+        parallelUploads: ends.length,
+        parallelUploadBoundaries: ends.map((end, index) => ({
+          start: ends[index - 1] ?? 0,
+          end,
+        })),
+        fileReader: {
+          openFile: async (source: Blob | Buffer) => {
+            const size = source instanceof Blob ? source.size : source.length;
+            return {
+              size,
+              slice: async (start: number, end: number) => {
+                const value =
+                  source instanceof Blob
+                    ? Buffer.from(await source.slice(start, end).arrayBuffer())
+                    : source.subarray(start, end);
+                return {
+                  value: Object.assign(value, { size: value.length }),
+                  done: end >= size,
+                };
+              },
+              close() {},
+            };
+          },
+        },
+        onError(error) {
+          void fail(
+            errors.UPSTREAM_FAILED({
+              message: `Upload "${input.path}" failed: ${error.message}`,
+              cause: error,
+            }),
+          );
+        },
+        onSuccess() {
+          if (settled) return;
+          settled = true;
+          resolve();
+        },
+      });
+      upload.resumeFromPreviousUpload({
+        size: file.size,
+        metadata: { path: pathname },
+        creationTime: new Date().toISOString(),
+        uploadUrl: null,
+        urlStorageKey: "",
+        parallelUploadUrls,
+      });
+      upload.start();
+    });
+  }),
+  download: procedure
+    .errors({
+      INSTANCE_NOT_READY: { status: 412 },
+      UPSTREAM_FAILED: { status: 502 },
+    })
+    .input(z.object({
+    tag: z.string().min(1),
+    path: z.string().min(1),
+    range: z.object({
+      start: z.number().int().nonnegative(),
+      end: z.number().int().nonnegative().optional(),
+    }).optional(),
+  })).output(z.file()).handler(async ({ context, input }) => {
+    const { baseUrl, rootToken } = await context.instance(input.tag);
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${rootToken}`,
+    };
+    if (input.range)
+      headers.Range = `bytes=${input.range.start}-${input.range.end ?? ""}`;
+    const response = await context.fetch(
+      `${baseUrl}${vPath.toPathname(vPath.fromPathname(input.path))}?download`,
+      { headers },
+      `Download "${input.path}"`,
+    );
+    return new File([await response.blob()], basename(input.path) || "file", {
+      type: response.headers.get("content-type") ?? "application/octet-stream",
+    });
+  }),
 };
