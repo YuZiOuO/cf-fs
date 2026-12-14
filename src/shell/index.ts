@@ -1,6 +1,8 @@
+import { Buffer } from "node:buffer";
 import { constants } from "node:fs";
 import { join, resolve } from "node:path/posix";
-import { ENOENT, EXDEV } from "../fs/errors";
+import type { MountConfig } from "../drivers";
+import { EEXIST, ENOENT, EXDEV } from "../fs/errors";
 import type { VirtualFileSystem } from "../fs/interface";
 import * as vPath from "../vPath";
 
@@ -12,6 +14,63 @@ export class ShellError extends Error {
 }
 
 export class InvalidDestinationError extends ShellError {}
+
+export async function ls(fs: VirtualFileSystem, path: string) {
+  const entries = await Promise.all(
+    (await fs.userOperations.readdir(path)).map(async (name) => ({
+      name,
+      ...(await fs.userOperations.stat(join(path, name))),
+    })),
+  );
+  return entries.sort(
+    (a, b) =>
+      Number(b.kind === "dir") - Number(a.kind === "dir") ||
+      Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)),
+  );
+}
+
+export async function findmnt(fs: VirtualFileSystem) {
+  return (await fs.listMounts()).map(({ path, config }) => ({
+    path,
+    config:
+      config.type === "s3"
+        ? (({ accessKeySecret, ...rest }) => rest)(config)
+        : config,
+  }));
+}
+
+export async function mkdir(
+  fs: VirtualFileSystem,
+  path: string,
+  options?: { recursive?: boolean },
+) {
+  if (!options?.recursive) {
+    await fs.userOperations.mkdir(path);
+    return;
+  }
+  const parts = resolve("/", path).split("/").filter(Boolean);
+  for (let i = 1; i <= parts.length; i++)
+    await fs.userOperations
+      .mkdir(`/${parts.slice(0, i).join("/")}`)
+      .catch((e) => {
+        if (!(e instanceof EEXIST)) throw e;
+      });
+}
+
+export async function mount(
+  fs: VirtualFileSystem,
+  path: string,
+  config: MountConfig,
+) {
+  await fs.mount(path, config).catch(async (err) => {
+    if (!(err instanceof ENOENT)) throw err;
+    await mkdir(fs, path, { recursive: true });
+    await fs.mount(path, config);
+  });
+}
+
+export const umount = (fs: VirtualFileSystem, path: string) =>
+  fs.umount2(path, 2);
 
 export async function touch(fs: VirtualFileSystem, path: string) {
   try {
