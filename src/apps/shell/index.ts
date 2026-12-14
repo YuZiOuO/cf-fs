@@ -1,4 +1,5 @@
-import { zValidator } from "@hono/zod-validator";
+import { os } from "@orpc/server";
+import { RPCHandler } from "@orpc/server/fetch";
 import { Hono } from "hono";
 import { convert } from "unix-permissions";
 import { z } from "zod";
@@ -61,59 +62,72 @@ export const shellSchemas = {
   umount: z.object({ path: z.string().min(1) }),
 };
 
-const shell = new Hono<{ Variables: { fs: VirtualFileSystem } }>()
-  .post("/ls", zValidator("json", shellSchemas.ls), async (c) => {
-    const { path } = c.req.valid("json");
-    const entries = await ls(c.get("fs"), path);
-    return c.json(
-      entries.map((entry) => ({
-        ...entry,
-        permission: convert.number(entry.permission),
-      })),
-    );
+const procedure = os
+  .$context<{ fs: VirtualFileSystem }>()
+  .errors({
+    ENOENT: { status: 404 },
+    EEXIST: { status: 409 },
+    ENOTDIR: { status: 400 },
+    EISDIR: { status: 400 },
+    ENOTEMPTY: { status: 400 },
+    EXDEV: { status: 400 },
+    EBUSY: { status: 400 },
+    EINVAL: { status: 400 },
+    EIO: { status: 500 },
+    SHELL_ERROR: { status: 400 },
   })
-  .post("/mkdir", zValidator("json", shellSchemas.mkdir), async (c) => {
-    const { path, recursive } = c.req.valid("json");
-    await mkdir(c.get("fs"), path, { recursive });
-    return c.body(null, 204);
-  })
-  .post("/touch", zValidator("json", shellSchemas.touch), async (c) => {
-    const { path } = c.req.valid("json");
-    await touch(c.get("fs"), path);
-    return c.body(null, 204);
-  })
-  .post("/cp", zValidator("json", shellSchemas.cp), async (c) => {
-    const { from, to, recursive } = c.req.valid("json");
-    await cp(c.get("fs"), from, to, { recursive });
-    return c.body(null, 204);
-  })
-  .post("/rm", zValidator("json", shellSchemas.rm), async (c) => {
-    const { path, recursive } = c.req.valid("json");
-    await rm(c.get("fs"), path, { recursive });
-    return c.body(null, 204);
-  })
-  .post("/mv", zValidator("json", shellSchemas.mv), async (c) => {
-    const { from, to } = c.req.valid("json");
-    await mv(c.get("fs"), from, to);
-    return c.body(null, 204);
-  })
-  .post("/findmnt", async (c) => c.json(await findmnt(c.get("fs"))))
-  .post("/mount", zValidator("json", shellSchemas.mount), async (c) => {
-    const { path, config } = c.req.valid("json");
-    await mount(c.get("fs"), path, config);
-    return c.body(null, 204);
-  })
-  .post("/umount", zValidator("json", shellSchemas.umount), async (c) => {
-    const { path } = c.req.valid("json");
-    await umount(c.get("fs"), path);
-    return c.body(null, 204);
-  })
-  .all("*", (c) => c.notFound())
-  .onError((err, c) => {
-    if (err instanceof FsError || err instanceof ShellError)
-      return c.json({ code: err.name, message: err.message }, 400);
-    throw err;
+  .use(async ({ next, errors }) => {
+    try {
+      return await next();
+    } catch (err) {
+      if (err instanceof FsError) {
+        const make = errors[err.name as keyof typeof errors];
+        if (make) throw make({ message: err.message });
+      }
+      if (err instanceof ShellError)
+        throw errors.SHELL_ERROR({ message: err.message });
+      throw err;
+    }
   });
 
-export type ShellAppType = typeof shell;
-export default shell;
+export const router = {
+  ls: procedure.input(shellSchemas.ls).handler(async ({ context, input }) =>
+    (await ls(context.fs, input.path)).map((entry) => ({
+      ...entry,
+      permission: convert.number(entry.permission),
+    })),
+  ),
+  mkdir: procedure.input(shellSchemas.mkdir).handler(({ context, input }) =>
+    mkdir(context.fs, input.path, { recursive: input.recursive }),
+  ),
+  touch: procedure.input(shellSchemas.touch).handler(({ context, input }) =>
+    touch(context.fs, input.path),
+  ),
+  cp: procedure.input(shellSchemas.cp).handler(({ context, input }) =>
+    cp(context.fs, input.from, input.to, { recursive: input.recursive }),
+  ),
+  rm: procedure.input(shellSchemas.rm).handler(({ context, input }) =>
+    rm(context.fs, input.path, { recursive: input.recursive }),
+  ),
+  mv: procedure.input(shellSchemas.mv).handler(({ context, input }) =>
+    mv(context.fs, input.from, input.to),
+  ),
+  findmnt: procedure.handler(({ context }) => findmnt(context.fs)),
+  mount: procedure.input(shellSchemas.mount).handler(({ context, input }) =>
+    mount(context.fs, input.path, input.config),
+  ),
+  umount: procedure.input(shellSchemas.umount).handler(({ context, input }) =>
+    umount(context.fs, input.path),
+  ),
+};
+
+export default new Hono<{ Variables: { fs: VirtualFileSystem } }>().all(
+  "*",
+  ((handler) => async (c) => {
+    const { matched, response } = await handler.handle(c.req.raw, {
+      prefix: "/__cf_fs/shell",
+      context: { fs: c.get("fs") },
+    });
+    return matched ? response : c.notFound();
+  })(new RPCHandler(router)),
+);

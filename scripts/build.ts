@@ -1,12 +1,3 @@
-declare const Bun: {
-  build(options: {
-    entrypoints: string[];
-    target: "browser";
-    minify: boolean;
-  }): Promise<{ outputs: { hash: string; text(): Promise<string> }[] }>;
-  write(path: string, data: string): Promise<number>;
-};
-
 const { outputs } = await Bun.build({
   entrypoints: ["src/apps/browser/browser.tsx"],
   target: "browser",
