@@ -1,5 +1,4 @@
 import { httpServerHandler } from "cloudflare:node";
-import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { createServer } from "nephele";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -9,6 +8,7 @@ import { VfsAdapter } from "./adapter";
 
 const streams = new AsyncLocalStorage<{
   fs: VirtualFileSystem;
+  user: string;
   input: ReadableStream<Uint8Array> | null;
   output?: ReadableStream<Uint8Array>;
   adapter?: VfsAdapter;
@@ -32,7 +32,8 @@ createServer(
       );
     },
     authenticator: {
-      authenticate: () => Promise.resolve({ username: env.USERNAME }),
+      authenticate: () =>
+        Promise.resolve({ username: streams.getStore()!.user }),
       cleanAuthentication: () => Promise.resolve(),
     },
   },
@@ -44,7 +45,7 @@ const bridge = httpServerHandler(port);
 
 export default new Hono<{
   Bindings: CloudflareBindings;
-  Variables: { fs: VirtualFileSystem };
+  Variables: { fs: VirtualFileSystem; user: string };
 }>()
   .delete("*", async (c, next) => {
     const path = vPath.fromPathname(new URL(c.req.url).pathname);
@@ -54,22 +55,25 @@ export default new Hono<{
     return next();
   })
   .all("*", (c) =>
-    streams.run({ fs: c.get("fs"), input: c.req.raw.body }, async () => {
-      const url = new URL(c.req.url);
-      const headers = new Headers(c.req.raw.headers);
-      headers.set("X-Forwarded-Proto", url.protocol.slice(0, -1));
-      headers.set("X-Forwarded-Host", url.host);
-      // PUT is consumed by the adapter directly, so the bridge must not lock its body.
-      const response = await bridge.fetch!(
-        new Request(c.req.url, {
-          method: c.req.method,
-          headers,
-          body: c.req.method === "PUT" ? null : c.req.raw.body,
-        }) as Request<unknown, IncomingRequestCfProperties>,
-        c.env,
-        c.executionCtx as ExecutionContext,
-      );
-      const state = streams.getStore()!;
-      return state.output ? new Response(state.output, response) : response;
-    }),
+    streams.run(
+      { fs: c.get("fs"), user: c.get("user"), input: c.req.raw.body },
+      async () => {
+        const url = new URL(c.req.url);
+        const headers = new Headers(c.req.raw.headers);
+        headers.set("X-Forwarded-Proto", url.protocol.slice(0, -1));
+        headers.set("X-Forwarded-Host", url.host);
+        // PUT is consumed by the adapter directly, so the bridge must not lock its body.
+        const response = await bridge.fetch!(
+          new Request(c.req.url, {
+            method: c.req.method,
+            headers,
+            body: c.req.method === "PUT" ? null : c.req.raw.body,
+          }) as Request<unknown, IncomingRequestCfProperties>,
+          c.env,
+          c.executionCtx as ExecutionContext,
+        );
+        const state = streams.getStore()!;
+        return state.output ? new Response(state.output, response) : response;
+      },
+    ),
   );

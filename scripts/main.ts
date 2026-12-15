@@ -1,17 +1,18 @@
 #!/usr/bin/env bun
 
-import { ORPCError, os } from "@orpc/server";
+import { onError, ORPCError, os } from "@orpc/server";
 import { CliAuthError, createCliAuth, fileLock, fileStorage } from "cli-auth";
 import Cloudflare from "cloudflare";
 import { Command } from "commander";
 import { createHash, randomBytes } from "node:crypto";
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { z } from "zod";
 import pkg from "../package.json" with { type: "json" };
 import { CfFs, sdkRouter } from "../sdk";
+import { procedure } from "../sdk/context";
 
 const clientId = "71ae241f48b639966dc6f9a4ebe832c4";
 const credentialsDir = join(
@@ -19,7 +20,7 @@ const credentialsDir = join(
   "cf-fs",
   createHash("sha256").update(clientId).digest("hex"),
 );
-const accountFile = join(credentialsDir, "account");
+const accountFile = join(credentialsDir, "account.json");
 const auth = createCliAuth({
   strategy: "authorization-code",
   clientId,
@@ -75,7 +76,8 @@ program
       terminal.close();
       if (!(index in accounts)) throw new Error("Invalid account selection.");
     }
-    await writeFile(accountFile, accounts[index].id, { mode: 0o600 });
+    const { id, name } = accounts[index];
+    await writeFile(accountFile, JSON.stringify({ id, name }), { mode: 0o600 });
     console.log("Logged in to Cloudflare.");
   });
 
@@ -110,10 +112,12 @@ program.hook("preAction", (_program, command) => {
           command.error("Run `cf-fs login` to authorize access to Cloudflare.");
         throw error;
       }
-      const accountId = await readFile(accountFile, "utf8").catch(() => {
+      const account = (await Bun.file(accountFile)
+        .json()
+        .catch(() => null)) as { id: string; name: string } | null;
+      if (!account)
         throw new Error("No account selected. Run `cf-fs login` again.");
-      });
-      return { accountId: accountId.trim(), token };
+      return { accountId: account.id, token };
     },
   });
 });
@@ -138,10 +142,16 @@ program
 program
   .command("deploy <tag> [username] [password]")
   .description(
-    "Create or update an instance; omitted credentials are preserved on updates",
+    "Create or update an instance; username and password are optional",
   )
   .action(async (tag: string, username?: string, password?: string) => {
-    const { url } = await client!.instances.deploy({ tag, username, password });
+    const { url } = await client!.instances.deploy({
+      tag,
+      basicAuth:
+        username || password
+          ? { username: username ?? "", password: password ?? "" }
+          : undefined,
+    });
     console.log(`TAG\tURL\n${tag}\t${url}`);
   });
 
@@ -313,26 +323,16 @@ program
   .action(async ({ schema }: { schema?: boolean }) => {
     const rpcClient = new CfFs({
       auth: async () => {
-        let token: string;
-        try {
-          token = await auth.getToken();
-        } catch (err) {
-          if (err instanceof CliAuthError)
-            throw new ORPCError("UNAUTHORIZED", {
-              defined: true,
-              message: err.message,
-            });
-          throw err;
-        }
-        const accountId = (
-          await readFile(accountFile, "utf8").catch(() => "")
-        ).trim();
-        if (!accountId)
+        const token = await auth.getToken();
+        const account = (await Bun.file(accountFile)
+          .json()
+          .catch(() => null)) as { id: string; name: string } | null;
+        if (!account)
           throw new ORPCError("UNAUTHORIZED", {
             defined: true,
             message: "No Cloudflare account selected.",
           });
-        return { token, accountId };
+        return { token, accountId: account.id };
       },
     });
     const router = {
@@ -342,26 +342,44 @@ program
           .output(
             z.object({
               authenticated: z.boolean(),
-              accountId: z.string().nullable(),
+              account: z
+                .object({ id: z.string().min(1), name: z.string() })
+                .nullable(),
             }),
           )
           .handler(async () => {
             try {
               await auth.getToken();
-              const id = await readFile(accountFile, "utf8").catch(() => "");
-              return { authenticated: true, accountId: id.trim() || null };
+              const account = (await Bun.file(accountFile)
+                .json()
+                .catch(() => null)) as { id: string; name: string } | null;
+              return { authenticated: true, account };
             } catch {
-              return { authenticated: false, accountId: null };
+              return { authenticated: false, account: null };
             }
           }),
+        accounts: procedure
+          .input(z.void())
+          .output(
+            z.array(z.object({ id: z.string().min(1), name: z.string() })),
+          )
+          .handler(async () => {
+            const cloudflare = new Cloudflare({
+              apiToken: await auth.getToken(),
+              apiKey: null,
+              apiEmail: null,
+              userServiceKey: null,
+              baseURL: "https://api.cloudflare.com/client/v4",
+              maxRetries: 0,
+            });
+            const list = await Array.fromAsync(cloudflare.accounts.list());
+            return list.map(({ id, name }) => ({ id, name }));
+          }),
         login: os
-          .errors({
-            UNAUTHORIZED: {},
-            CLOUDFLARE_API_ERROR: { status: 502 },
-          })
+          .errors({ UNAUTHORIZED: {} })
           .input(z.void())
           .output(z.object({ url: z.string().nullable() }))
-          .handler(({ errors }) => {
+          .handler(() => {
             const { promise, resolve, reject } = Promise.withResolvers<{
               url: string | null;
             }>();
@@ -374,53 +392,27 @@ program
                     resolve({ url });
                   },
                 });
-                const { cloudflare } = await rpcClient.context
-                  .cf()
-                  .catch(async () => ({
-                    cloudflare: new Cloudflare({
-                      apiToken: await auth.getToken(),
-                      apiKey: null,
-                      apiEmail: null,
-                      userServiceKey: null,
-                      baseURL: "https://api.cloudflare.com/client/v4",
-                      maxRetries: 0,
-                    }),
-                  }));
-                const accounts = await Array.fromAsync(
-                  cloudflare.accounts.list(),
-                );
                 await unlink(accountFile).catch(() => {});
-                if (accounts.length === 1)
-                  await writeFile(accountFile, accounts[0].id, {
-                    mode: 0o600,
-                  });
-                rpcClient.context.invalidate();
+                rpcClient.context.clearInstanceCache();
                 if (!sent) resolve({ url: null });
               } catch (err) {
                 if (sent) {
                   console.error(err);
                   return;
                 }
-                if (err instanceof CliAuthError)
-                  reject(errors.UNAUTHORIZED({ message: err.message }));
-                else if (err instanceof Cloudflare.APIError)
-                  reject(
-                    errors.CLOUDFLARE_API_ERROR({
-                      message: err.message,
-                      cause: err,
-                    }),
-                  );
-                else reject(err);
+                reject(err);
               }
             })();
             return promise;
           }),
         selectAccount: os
-          .input(z.object({ accountId: z.string().min(1) }))
+          .input(z.object({ id: z.string().min(1), name: z.string() }))
           .output(z.void())
           .handler(async ({ input }) => {
-            await writeFile(accountFile, input.accountId, { mode: 0o600 });
-            rpcClient.context.invalidate();
+            await writeFile(accountFile, JSON.stringify(input), {
+              mode: 0o600,
+            });
+            rpcClient.context.clearInstanceCache();
           }),
         logout: os
           .input(z.void())
@@ -428,7 +420,7 @@ program
           .handler(async () => {
             await auth.logout();
             await unlink(accountFile).catch(() => {});
-            rpcClient.context.invalidate();
+            rpcClient.context.clearInstanceCache();
           }),
       },
       ...sdkRouter,
@@ -452,7 +444,23 @@ program
 
     const { OpenAPIHandler } = await import("@orpc/openapi/fetch");
     const token = randomBytes(32).toString("hex");
-    const handler = new OpenAPIHandler(router);
+    const handler = new OpenAPIHandler(router, {
+      clientInterceptors: [
+        onError((err) => {
+          if (err instanceof CliAuthError)
+            throw new ORPCError("UNAUTHORIZED", {
+              defined: true,
+              message: err.message,
+              cause: err,
+            });
+          if (!(err instanceof ORPCError))
+            throw new ORPCError("INTERNAL_SERVER_ERROR", {
+              message: err instanceof Error ? err.message : String(err),
+              cause: err,
+            });
+        }),
+      ],
+    });
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,

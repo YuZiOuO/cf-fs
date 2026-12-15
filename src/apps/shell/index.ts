@@ -19,37 +19,50 @@ import {
 } from "../../shell";
 
 export const shellSchemas = {
-  ls: z.object({ path: z.string().min(1) }),
-  lsEntry: z.object({
-    name: z.string(),
-    kind: z.enum(["file", "dir"]),
-    size: z.number(),
-    permission: z.number(),
-    modifiedTime: z.number(),
-  }),
-  mkdir: z.object({
-    path: z.string().min(1),
-    recursive: z.boolean().optional(),
-  }),
-  touch: z.object({ path: z.string().min(1) }),
-  cp: z.object({
-    from: z.string().min(1),
-    to: z.string().min(1),
-    recursive: z.boolean().optional(),
-  }),
-  rm: z.object({
-    path: z.string().min(1),
-    recursive: z.boolean().optional(),
-  }),
-  mv: z.object({ from: z.string().min(1), to: z.string().min(1) }),
-  mount: z.object({
-    path: z.string().min(1),
-    config: z.discriminatedUnion("type", [
+  ls: {
+    input: z.object({ path: z.string().min(1) }),
+    output: z.array(
       z.object({
+        name: z.string(),
+        kind: z.enum(["file", "dir"]),
+        size: z.number(),
+        permission: z.number(),
+        modifiedTime: z.number(),
+      }),
+    ),
+  },
+  mkdir: {
+    input: z.object({
+      path: z.string().min(1),
+      recursive: z.boolean().optional(),
+    }),
+  },
+  touch: {
+    input: z.object({ path: z.string().min(1) }),
+  },
+  cp: {
+    input: z.object({
+      from: z.string().min(1),
+      to: z.string().min(1),
+      recursive: z.boolean().optional(),
+    }),
+  },
+  rm: {
+    input: z.object({
+      path: z.string().min(1),
+      recursive: z.boolean().optional(),
+    }),
+  },
+  mv: {
+    input: z.object({ from: z.string().min(1), to: z.string().min(1) }),
+  },
+  mount: ((
+    config = {
+      r2: z.object({
         type: z.literal("r2"),
         binding: z.string().min(1),
       }),
-      z.object({
+      s3: z.object({
         type: z.literal("s3"),
         endpoint: z.url(),
         bucket: z.string().min(1),
@@ -57,9 +70,17 @@ export const shellSchemas = {
         accessKeySecret: z.string().min(1),
         region: z.string().min(1).optional(),
       }),
-    ]),
-  }),
-  umount: z.object({ path: z.string().min(1) }),
+    },
+  ) => ({
+    input: z.object({
+      path: z.string().min(1),
+      config: z.discriminatedUnion("type", [config.r2, config.s3]),
+    }),
+    config,
+  }))(),
+  umount: {
+    input: z.object({ path: z.string().min(1) }),
+  },
 };
 
 const procedure = os
@@ -91,41 +112,43 @@ const procedure = os
   });
 
 export const router = {
-  ls: procedure.input(shellSchemas.ls).handler(async ({ context, input }) =>
-    (await ls(context.fs, input.path)).map((entry) => ({
-      ...entry,
-      permission: convert.number(entry.permission),
-    })),
-  ),
+  ls: procedure
+    .input(shellSchemas.ls.input)
+    .handler(async ({ context, input }) =>
+      (await ls(context.fs, input.path)).map((entry) => ({
+        ...entry,
+        permission: convert.number(entry.permission),
+      })),
+    ),
   mkdir: procedure
-    .input(shellSchemas.mkdir)
+    .input(shellSchemas.mkdir.input)
     .handler(({ context, input }) =>
       mkdir(context.fs, input.path, { recursive: input.recursive }),
     ),
   touch: procedure
-    .input(shellSchemas.touch)
+    .input(shellSchemas.touch.input)
     .handler(({ context, input }) => touch(context.fs, input.path)),
   cp: procedure
-    .input(shellSchemas.cp)
+    .input(shellSchemas.cp.input)
     .handler(({ context, input }) =>
       cp(context.fs, input.from, input.to, { recursive: input.recursive }),
     ),
   rm: procedure
-    .input(shellSchemas.rm)
+    .input(shellSchemas.rm.input)
     .handler(({ context, input }) =>
       rm(context.fs, input.path, { recursive: input.recursive }),
     ),
   mv: procedure
-    .input(shellSchemas.mv)
+    .input(shellSchemas.mv.input)
     .handler(({ context, input }) => mv(context.fs, input.from, input.to)),
   findmnt: procedure.handler(({ context }) => findmnt(context.fs)),
   mount: procedure
-    .input(shellSchemas.mount)
+    .input(shellSchemas.mount.input)
     .handler(({ context, input }) =>
       mount(context.fs, input.path, input.config),
     ),
   umount: procedure
-    .input(shellSchemas.umount)
+    .input(shellSchemas.umount.input)
     .handler(({ context, input }) => umount(context.fs, input.path)),
 };
 

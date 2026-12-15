@@ -51,27 +51,25 @@ export const instances = {
     }),
 
   deploy: procedure
-    .errors({ CREDENTIALS_REQUIRED: { status: 400 } })
     .input(
       z.object({
         tag: z.string().min(1),
-        username: z.string().optional(),
-        password: z.string().optional(),
+        basicAuth: z
+          .object({
+            username: z.string().min(1),
+            password: z.string().min(1),
+          })
+          .optional(),
       }),
     )
     .output(instanceSchema)
-    .handler(async ({ context, input, errors }) => {
-      const { tag, username, password } = input;
+    .handler(async ({ context, input }) => {
+      const { tag, basicAuth } = input;
       const { cloudflare, account } = await context.cf();
       const { scripts } = cloudflare.workers;
       const worker = workerName(tag);
       const { result } = await scripts.list(account);
       const exists = result.some(({ id }) => id === worker);
-      if (!exists && (username === undefined || password === undefined))
-        throw errors.CREDENTIALS_REQUIRED({
-          message:
-            "Username and password are required when creating an instance.",
-        });
       const existingBindings = exists
         ? ((await scripts.scriptAndVersionSettings.get(worker, account))
             .bindings ?? [])
@@ -124,12 +122,22 @@ export const instances = {
             })),
             ...existingR2Bindings,
             { name: "ROOT_TOKEN", type: "plain_text", text: rootToken },
-            ...Object.entries({ USERNAME: username, PASSWORD: password }).map(
-              ([name, text]) =>
-                text === undefined
-                  ? { name, type: "inherit" as const }
-                  : { name, type: "secret_text" as const, text },
-            ),
+            ...(basicAuth
+              ? [
+                  {
+                    name: "USERNAME",
+                    type: "secret_text" as const,
+                    text: basicAuth.username,
+                  },
+                  {
+                    name: "PASSWORD",
+                    type: "secret_text" as const,
+                    text: basicAuth.password,
+                  },
+                ]
+              : existingBindings
+                  .filter((b) => b.name === "USERNAME" || b.name === "PASSWORD")
+                  .map(({ name }) => ({ name, type: "inherit" as const }))),
           ],
         } satisfies ScriptUpdateParams.Metadata),
       );
@@ -139,7 +147,7 @@ export const instances = {
         { body: form },
       );
       await scripts.subdomain.create(worker, { ...account, enabled: true });
-      context.invalidate(tag);
+      context.clearInstanceCache(tag);
       const { result: domainBindings } =
         await cloudflare.workers.domains.list(account);
       return {
@@ -195,7 +203,7 @@ export const instances = {
       ];
 
       await scripts.delete(worker, account);
-      context.invalidate(tag);
+      context.clearInstanceCache(tag);
       for (const bucket of managedBuckets) {
         const path = `/accounts/${account.account_id}/r2/buckets/${bucket}/jobs`;
         let { result: job } = await cloudflare.post<{

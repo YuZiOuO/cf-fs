@@ -2,8 +2,8 @@ import { ORPCError, os } from "@orpc/server";
 import Cloudflare from "cloudflare";
 import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { createHash } from "node:crypto";
-import workerBundle from "../dist/index.js" with { type: "file" };
-import wranglerConfig from "../wrangler.jsonc" with { type: "file" };
+import workerBundle from "../dist/index.js" with { type: "text" };
+import wranglerConfig from "../wrangler.jsonc" with { type: "text" };
 
 export interface AuthContext {
   accountId: string;
@@ -31,9 +31,9 @@ export const workerName = (tag: string) =>
 export const asset = (name: "dist/index.js" | "wrangler.jsonc") => {
   switch (name) {
     case "dist/index.js":
-      return Bun.file(workerBundle as string);
+      return new Blob([workerBundle]);
     case "wrangler.jsonc":
-      return Bun.file(wranglerConfig as string);
+      return new Blob([wranglerConfig]);
   }
 };
 
@@ -69,33 +69,12 @@ export function createContext(options: ClientOptions) {
     };
   }
 
-  async function fetchOrThrow(
-    input: RequestInfo | URL,
-    init?: RequestInit,
-    label = "Request",
-  ): Promise<Response> {
-    const response = await fetch(input, init);
-    if (!response.ok)
-      throw new ORPCError("UPSTREAM_FAILED", {
-        status: 502,
-        defined: true,
-        message: `${label} failed (${response.status}): ${(await response.text()) || response.statusText}`,
-      });
-    return response;
-  }
-
-  async function instance(
-    tag: string,
-    opts?: {
-      cf?: { cloudflare: Cloudflare; account: { account_id: string } };
-      refresh?: boolean;
-    },
-  ) {
+  async function getInstance(tag: string, opts?: { refresh?: boolean }) {
     if (!opts?.refresh) {
       const cached = cache.get(tag);
       if (cached) return cached;
     }
-    const { cloudflare, account } = opts?.cf ?? (await cf());
+    const { cloudflare, account } = await cf();
     const worker = workerName(tag);
     const { bindings = [] } =
       await cloudflare.workers.scripts.scriptAndVersionSettings.get(
@@ -128,12 +107,12 @@ export function createContext(options: ClientOptions) {
     return resolved;
   }
 
-  function invalidate(tag?: string) {
+  function clearInstanceCache(tag?: string) {
     if (tag === undefined) cache.clear();
     else cache.delete(tag);
   }
 
-  return { options, cf, fetch: fetchOrThrow, instance, invalidate };
+  return { options, cf, getInstance, clearInstanceCache };
 }
 
 export type Context = ReturnType<typeof createContext>;
@@ -150,7 +129,10 @@ export const procedure = os
     } catch (err) {
       if (err instanceof Cloudflare.APIError)
         throw errors.CLOUDFLARE_API_ERROR({
-          message: err.message,
+          message:
+            err.cause instanceof Error
+              ? `${err.message} (${err.cause.message})`
+              : err.message,
           cause: err,
         });
       throw err;

@@ -365,15 +365,15 @@ class VfsResource implements Resource {
           await this.fs.userOperations.setXAttr(
             this.path,
             propertiesKey,
-            JSON.stringify(
-              Object.fromEntries([
-                ...Object.entries(await deadProperties()),
-                ...instructions.map(([action, name, value]) => [
+            JSON.stringify({
+              ...(await deadProperties()),
+              ...Object.fromEntries(
+                instructions.map(([action, name, value]) => [
                   name,
                   action === "set" ? ((value as unknown) ?? "") : undefined,
                 ]),
-              ]),
-            ),
+              ),
+            }),
           );
         } finally {
           await this.fs.userOperations.funlock(lockToken);
