@@ -2,8 +2,8 @@ import { ORPCError, os } from "@orpc/server";
 import Cloudflare from "cloudflare";
 import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { createHash } from "node:crypto";
-import workerBundle from "../dist/index.js" with { type: "file" };
-import wranglerConfig from "../wrangler.jsonc" with { type: "file" };
+import workerBundle from "../dist/index.js" with { type: "text" };
+import wranglerConfig from "../wrangler.jsonc" with { type: "text" };
 
 export interface AuthContext {
   accountId: string;
@@ -31,9 +31,9 @@ export const workerName = (tag: string) =>
 export const asset = (name: "dist/index.js" | "wrangler.jsonc") => {
   switch (name) {
     case "dist/index.js":
-      return Bun.file(workerBundle as string);
+      return new Blob([workerBundle]);
     case "wrangler.jsonc":
-      return Bun.file(wranglerConfig as string);
+      return new Blob([wranglerConfig]);
   }
 };
 
