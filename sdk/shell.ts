@@ -338,9 +338,7 @@ export const shell = {
         throw errors.UPSTREAM_FAILED({
           message: `HTTP ${res.status}: ${(await res.text()) || res.statusText}`,
         });
-      const { parallelUploadUrls } = (await res.json()) as {
-        parallelUploadUrls: string[];
-      };
+      const { parallelUploadUrls } = await res.json();
       const [sessionId] = new URL(parallelUploadUrls[0]).pathname
         .slice(1)
         .split("~");
@@ -371,11 +369,9 @@ export const shell = {
               },
               getHeader: (k) => headers[k],
               setProgressHandler: () => {},
-              abort: async () => {
-                ac.abort();
-              },
+              abort: () => Promise.try(() => ac.abort()),
               getUnderlyingObject: () => null,
-              async send(body) {
+              async send(body?: BodyInit | null) {
                 const res = await fetch(url, {
                   method,
                   headers,
@@ -395,14 +391,16 @@ export const shell = {
         },
         // Slice Bun.file directly (zero-copy) since tus's Node fileReader rejects Blob/BunFile.
         fileReader: {
-          openFile: async (input: Blob) => ({
-            size: input.size,
-            slice: async (start, end) => ({
-              value: input.slice(start, end),
-              done: end >= input.size,
+          openFile: (input: Blob) =>
+            Promise.resolve({
+              size: input.size,
+              slice: (start, end) =>
+                Promise.resolve({
+                  value: input.slice(start, end),
+                  done: end >= input.size,
+                }),
+              close() {},
             }),
-            close() {},
-          }),
         },
         chunkSize,
         parallelUploads: ends.length,
@@ -496,7 +494,7 @@ export const shell = {
       } catch (err) {
         if (!ac.signal.aborted) throw err;
       } finally {
-        if (!ac.signal.aborted) await d.close(false).catch(() => {});
+        if (!ac.signal.aborted) await d.close().catch(() => {});
       }
       await task;
     }),
