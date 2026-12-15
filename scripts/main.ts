@@ -138,10 +138,16 @@ program
 program
   .command("deploy <tag> [username] [password]")
   .description(
-    "Create or update an instance; omitted credentials are preserved on updates",
+    "Create or update an instance; username and password are optional",
   )
   .action(async (tag: string, username?: string, password?: string) => {
-    const { url } = await client!.instances.deploy({ tag, username, password });
+    const { url } = await client!.instances.deploy({
+      tag,
+      basicAuth:
+        username || password
+          ? { username: username ?? "", password: password ?? "" }
+          : undefined,
+    });
     console.log(`TAG\tURL\n${tag}\t${url}`);
   });
 
