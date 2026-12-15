@@ -1,0 +1,39 @@
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: cf-fs-desktop-linux-amd64
+            ldflags: -s -w
+          - os: windows-latest
+            artifact: cf-fs-desktop-windows-amd64.exe
+            ldflags: -s -w -H=windowsgui
+          - os: macos-latest
+            artifact: cf-fs-desktop-darwin-arm64
+            ldflags: -s -w
+    runs-on: ${{ matrix.os }}
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: bun install
+      - shell: bash
+        run: |
+          bun run gen
+          go build -ldflags="${{ matrix.ldflags }}" -o "${{ matrix.artifact }}" .
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ matrix.artifact }}
