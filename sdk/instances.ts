@@ -147,7 +147,7 @@ export const instances = {
         { body: form },
       );
       await scripts.subdomain.create(worker, { ...account, enabled: true });
-      context.invalidate(tag);
+      context.clearInstanceCache(tag);
       const { result: domainBindings } =
         await cloudflare.workers.domains.list(account);
       return {
@@ -203,7 +203,7 @@ export const instances = {
       ];
 
       await scripts.delete(worker, account);
-      context.invalidate(tag);
+      context.clearInstanceCache(tag);
       for (const bucket of managedBuckets) {
         const path = `/accounts/${account.account_id}/r2/buckets/${bucket}/jobs`;
         let { result: job } = await cloudflare.post<{

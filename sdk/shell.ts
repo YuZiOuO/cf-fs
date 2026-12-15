@@ -1,6 +1,11 @@
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
-import { EventPublisher, eventIterator, type RouterClient } from "@orpc/server";
+import {
+  EventPublisher,
+  eventIterator,
+  ORPCError,
+  type RouterClient,
+} from "@orpc/server";
 import Cloudflare from "cloudflare";
 import { hc } from "hono/client";
 import { createHash } from "node:crypto";
@@ -14,39 +19,45 @@ import { asset, procedure, type Context, type WranglerConfig } from "./context";
 
 const chunkSize = 16 * 1024 * 1024;
 const maxParallelUploads = 6;
-const tagField = { tag: z.string().min(1) };
+const shellProcedure = procedure.errors({
+  INSTANCE_NOT_READY: { status: 412 },
+  UPSTREAM_FAILED: { status: 502 },
+});
 
 async function shellCall(
   ctx: Context,
   instanceTag: string,
-  options?: { cf?: Awaited<ReturnType<Context["cf"]>>; refresh?: boolean },
+  options?: { refresh?: boolean },
 ) {
-  const { baseUrl, rootToken } = await ctx.instance(instanceTag, options);
+  const { baseUrl, rootToken } = await ctx.getInstance(instanceTag, options);
   return createORPCClient<RouterClient<typeof shellRouter>>(
     new RPCLink({
       url: `${baseUrl}/__cf_fs/shell`,
       headers: () => ({ Authorization: `Bearer ${rootToken}` }),
+      fetch: (req, init) =>
+        fetch(req, init).catch((cause) => {
+          throw new ORPCError("UPSTREAM_FAILED", {
+            status: 502,
+            defined: true,
+            message: `Worker request failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+            cause,
+          });
+        }),
     }),
   );
 }
 
 export const shell = {
-  ls: procedure
-    .errors({
-      INSTANCE_NOT_READY: { status: 412 },
-      ...shellRouter.ls["~orpc"].errorMap,
-    })
-    .input(shellSchemas.ls.extend(tagField))
-    .output(z.array(shellSchemas.lsEntry))
+  ls: shellProcedure
+    .errors(shellRouter.ls["~orpc"].errorMap)
+    .input(shellSchemas.ls.input.extend({ tag: z.string().min(1) }))
+    .output(shellSchemas.ls.output)
     .handler(async ({ context, input }) =>
       (await shellCall(context, input.tag)).ls({ path: input.path }),
     ),
-  mkdir: procedure
-    .errors({
-      INSTANCE_NOT_READY: { status: 412 },
-      ...shellRouter.mkdir["~orpc"].errorMap,
-    })
-    .input(shellSchemas.mkdir.extend(tagField))
+  mkdir: shellProcedure
+    .errors(shellRouter.mkdir["~orpc"].errorMap)
+    .input(shellSchemas.mkdir.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input }) => {
       await (
@@ -56,12 +67,9 @@ export const shell = {
         recursive: input.recursive,
       });
     }),
-  touch: procedure
-    .errors({
-      INSTANCE_NOT_READY: { status: 412 },
-      ...shellRouter.touch["~orpc"].errorMap,
-    })
-    .input(shellSchemas.touch.extend(tagField))
+  touch: shellProcedure
+    .errors(shellRouter.touch["~orpc"].errorMap)
+    .input(shellSchemas.touch.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input }) => {
       await (
@@ -70,12 +78,9 @@ export const shell = {
         path: input.path,
       });
     }),
-  cp: procedure
-    .errors({
-      INSTANCE_NOT_READY: { status: 412 },
-      ...shellRouter.cp["~orpc"].errorMap,
-    })
-    .input(shellSchemas.cp.extend(tagField))
+  cp: shellProcedure
+    .errors(shellRouter.cp["~orpc"].errorMap)
+    .input(shellSchemas.cp.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input }) => {
       await (
@@ -86,12 +91,9 @@ export const shell = {
         recursive: input.recursive,
       });
     }),
-  rm: procedure
-    .errors({
-      INSTANCE_NOT_READY: { status: 412 },
-      ...shellRouter.rm["~orpc"].errorMap,
-    })
-    .input(shellSchemas.rm.extend(tagField))
+  rm: shellProcedure
+    .errors(shellRouter.rm["~orpc"].errorMap)
+    .input(shellSchemas.rm.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input }) => {
       await (
@@ -101,12 +103,9 @@ export const shell = {
         recursive: input.recursive,
       });
     }),
-  mv: procedure
-    .errors({
-      INSTANCE_NOT_READY: { status: 412 },
-      ...shellRouter.mv["~orpc"].errorMap,
-    })
-    .input(shellSchemas.mv.extend(tagField))
+  mv: shellProcedure
+    .errors(shellRouter.mv["~orpc"].errorMap)
+    .input(shellSchemas.mv.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input }) => {
       await (
@@ -116,12 +115,9 @@ export const shell = {
         to: input.to,
       });
     }),
-  findmnt: procedure
-    .errors({
-      INSTANCE_NOT_READY: { status: 412 },
-      ...shellRouter.findmnt["~orpc"].errorMap,
-    })
-    .input(z.object(tagField))
+  findmnt: shellProcedure
+    .errors(shellRouter.findmnt["~orpc"].errorMap)
+    .input(z.object({ tag: z.string().min(1) }))
     .output(
       z.array(
         z.discriminatedUnion("type", [
@@ -131,14 +127,16 @@ export const shell = {
             binding: z.string(),
             bucket: z.string(),
           }),
-          shellSchemas.mount.shape.config.options[1]
+          shellSchemas.mount.config.s3
             .omit({ accessKeyId: true, accessKeySecret: true })
             .extend({ path: z.string() }),
         ]),
       ),
     )
     .handler(async ({ context, input }) => {
-      const { bindings } = await context.instance(input.tag, { refresh: true });
+      const { bindings } = await context.getInstance(input.tag, {
+        refresh: true,
+      });
       const records = await (await shellCall(context, input.tag)).findmnt();
       const r2Buckets = new Map(
         bindings.flatMap((binding) =>
@@ -165,19 +163,20 @@ export const shell = {
             },
       );
     }),
-  mount: procedure
+  mount: shellProcedure
     .errors({
-      INSTANCE_NOT_READY: { status: 412 },
       INVALID_BUCKET_NAME: { status: 400 },
       ...shellRouter.mount["~orpc"].errorMap,
     })
     .input(
       z.discriminatedUnion("type", [
-        shellSchemas.umount.extend(tagField).extend({
+        z.object({
+          tag: z.string().min(1),
+          path: z.string().min(1),
           type: z.literal("r2"),
-          name: z.string().optional(),
+          name: z.string().min(1).optional(),
         }),
-        shellSchemas.mount.shape.config.options[1].extend({
+        shellSchemas.mount.config.s3.extend({
           tag: z.string().min(1),
           path: z.string().min(1),
         }),
@@ -191,15 +190,14 @@ export const shell = {
           binding: z.string(),
           bucket: z.string(),
         }),
-        shellSchemas.mount.shape.config.options[1]
+        shellSchemas.mount.config.s3
           .omit({ accessKeyId: true, accessKeySecret: true })
           .extend({ path: z.string() }),
       ]),
     )
     .handler(async ({ context, input, errors }) => {
       const { cloudflare, account } = await context.cf();
-      const { bindings, worker } = await context.instance(input.tag, {
-        cf: { cloudflare, account },
+      const { bindings, worker } = await context.getInstance(input.tag, {
         refresh: true,
       });
       const api = await shellCall(context, input.tag);
@@ -254,7 +252,7 @@ export const shell = {
             `/accounts/${account.account_id}/workers/scripts/${worker}/settings`,
             { body: form },
           );
-          context.invalidate(input.tag);
+          context.clearInstanceCache(input.tag);
         }
 
         await api.mount({
@@ -283,12 +281,9 @@ export const shell = {
         ...(input.region ? { region: input.region } : {}),
       };
     }),
-  umount: procedure
-    .errors({
-      INSTANCE_NOT_READY: { status: 412 },
-      ...shellRouter.umount["~orpc"].errorMap,
-    })
-    .input(shellSchemas.umount.extend(tagField))
+  umount: shellProcedure
+    .errors(shellRouter.umount["~orpc"].errorMap)
+    .input(shellSchemas.umount.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input }) => {
       await (
@@ -297,12 +292,8 @@ export const shell = {
         path: input.path,
       });
     }),
-  upload: procedure
-    .errors({
-      BAD_REQUEST: { status: 400 },
-      INSTANCE_NOT_READY: { status: 412 },
-      UPSTREAM_FAILED: { status: 502 },
-    })
+  upload: shellProcedure
+    .errors({ BAD_REQUEST: { status: 400 } })
     .input(
       z.object({
         tag: z.string().min(1),
@@ -320,7 +311,7 @@ export const shell = {
         throw errors.BAD_REQUEST({
           message: `Local file not found: ${input.localPath}`,
         });
-      const { baseUrl, rootToken } = await context.instance(input.tag);
+      const { baseUrl, rootToken } = await context.getInstance(input.tag);
       const pathname = vPath.toPathname(vPath.fromPathname(input.path));
       const count = Math.min(
         maxParallelUploads,
@@ -337,13 +328,17 @@ export const shell = {
           Authorization: `Bearer ${rootToken}`,
           "Tus-Resumable": "1.0.0",
         },
-        fetch: (req: RequestInfo | URL, init?: RequestInit) =>
-          context.fetch(req, init, `Upload session "${input.path}"`),
       });
-      const sessionRes = await uploads.session.$post({
-        json: { path: pathname, ends },
-      });
-      const { parallelUploadUrls } = (await sessionRes.json()) as {
+      const res = await uploads.session
+        .$post({ json: { path: pathname, ends } })
+        .catch((cause) => {
+          throw errors.UPSTREAM_FAILED({ message: String(cause), cause });
+        });
+      if (!res.ok)
+        throw errors.UPSTREAM_FAILED({
+          message: `HTTP ${res.status}: ${(await res.text()) || res.statusText}`,
+        });
+      const { parallelUploadUrls } = (await res.json()) as {
         parallelUploadUrls: string[];
       };
       const [sessionId] = new URL(parallelUploadUrls[0]).pathname
@@ -456,11 +451,7 @@ export const shell = {
       }
       await task;
     }),
-  download: procedure
-    .errors({
-      INSTANCE_NOT_READY: { status: 412 },
-      UPSTREAM_FAILED: { status: 502 },
-    })
+  download: shellProcedure
     .input(
       z.object({
         tag: z.string().min(1),
@@ -471,15 +462,21 @@ export const shell = {
     .output(
       eventIterator(z.object({ transferred: z.number(), total: z.number() })),
     )
-    .handler(async function* ({ context, input, signal }) {
+    .handler(async function* ({ context, input, signal, errors }) {
       signal?.throwIfAborted();
-      const { baseUrl, rootToken } = await context.instance(input.tag);
+      const { baseUrl, rootToken } = await context.getInstance(input.tag);
+      const fail = (cause: unknown): never => {
+        throw errors.UPSTREAM_FAILED({
+          message: `Download "${input.path}" failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+          cause,
+        });
+      };
       const d = await downloadFile({
         url: `${baseUrl}${vPath.toPathname(vPath.fromPathname(input.path))}?download`,
         savePath: input.localPath,
         headers: { Authorization: `Bearer ${rootToken}` },
         cliProgress: false,
-      });
+      }).catch(fail);
       const pub = new EventPublisher<{
         p: { transferred: number; total: number };
       }>();
@@ -490,7 +487,10 @@ export const shell = {
       d.on("progress", ({ transferredBytes, totalBytes }) =>
         pub.publish("p", { transferred: transferredBytes, total: totalBytes }),
       );
-      const task = d.download().finally(() => ac.abort());
+      const task = d
+        .download()
+        .catch(fail)
+        .finally(() => ac.abort());
       try {
         yield* sub;
       } catch (err) {

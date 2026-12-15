@@ -69,7 +69,7 @@ export const domains = {
           service,
           ...(bound && { override_existing_origin: true }),
         });
-        context.invalidate(bound ? undefined : input.tag);
+        context.clearInstanceCache(bound ? undefined : input.tag);
       }
       return { url: `https://${hostname}` };
     }),
@@ -88,7 +88,7 @@ export const domains = {
       });
       if (!bound) return;
       await cloudflare.workers.domains.delete(bound.id, account);
-      context.invalidate();
+      context.clearInstanceCache();
     }),
 
   issueCertificate: procedure
