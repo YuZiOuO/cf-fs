@@ -4,7 +4,6 @@ import { EventPublisher, eventIterator, type RouterClient } from "@orpc/server";
 import Cloudflare from "cloudflare";
 import { hc } from "hono/client";
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { downloadFile } from "ipull";
 import { Upload } from "tus-js-client";
 import { z } from "zod";
@@ -360,9 +359,56 @@ export const shell = {
       });
       let ok = false;
       const { promise: done, resolve, reject } = Promise.withResolvers<void>();
-      const upload = new Upload(createReadStream(input.localPath), {
+      const upload = new Upload(file, {
         endpoint: new URL("/", baseUrl).href,
         headers: { Authorization: `Bearer ${rootToken}` },
+        // Use Bun's native fetch instead of tus's NodeHttpStack (node:https) so progress only advances on server-confirmed offsets.
+        httpStack: {
+          getName: () => "BunFetchHttpStack",
+          createRequest(method, url) {
+            const headers: Record<string, string> = {};
+            const ac = new AbortController();
+            return {
+              getMethod: () => method,
+              getURL: () => url,
+              setHeader: (k, v) => {
+                headers[k] = v;
+              },
+              getHeader: (k) => headers[k],
+              setProgressHandler: () => {},
+              abort: async () => {
+                ac.abort();
+              },
+              getUnderlyingObject: () => null,
+              async send(body) {
+                const res = await fetch(url, {
+                  method,
+                  headers,
+                  body,
+                  signal: ac.signal,
+                });
+                const text = await res.text();
+                return {
+                  getStatus: () => res.status,
+                  getHeader: (k) => res.headers.get(k) ?? undefined,
+                  getBody: () => text,
+                  getUnderlyingObject: () => res,
+                };
+              },
+            };
+          },
+        },
+        // Slice Bun.file directly (zero-copy) since tus's Node fileReader rejects Blob/BunFile.
+        fileReader: {
+          openFile: async (input: Blob) => ({
+            size: input.size,
+            slice: async (start, end) => ({
+              value: input.slice(start, end),
+              done: end >= input.size,
+            }),
+            close() {},
+          }),
+        },
         chunkSize,
         parallelUploads: ends.length,
         parallelUploadBoundaries: ends.map((end, index) => ({
@@ -394,6 +440,7 @@ export const shell = {
       });
       const task = done.finally(() => ac.abort());
       upload.start();
+
       try {
         yield { transferred: 0, total: file.size };
         yield* sub;
