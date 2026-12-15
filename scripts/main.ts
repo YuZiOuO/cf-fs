@@ -5,7 +5,7 @@ import { CliAuthError, createCliAuth, fileLock, fileStorage } from "cli-auth";
 import Cloudflare from "cloudflare";
 import { Command } from "commander";
 import { createHash, randomBytes } from "node:crypto";
-import { readFile, unlink, writeFile } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -112,9 +112,9 @@ program.hook("preAction", (_program, command) => {
           command.error("Run `cf-fs login` to authorize access to Cloudflare.");
         throw error;
       }
-      const account = await readFile(accountFile, "utf8")
-        .then((raw) => JSON.parse(raw) as { id: string; name: string })
-        .catch(() => null);
+      const account = (await Bun.file(accountFile)
+        .json()
+        .catch(() => null)) as { id: string; name: string } | null;
       if (!account)
         throw new Error("No account selected. Run `cf-fs login` again.");
       return { accountId: account.id, token };
@@ -324,9 +324,9 @@ program
     const rpcClient = new CfFs({
       auth: async () => {
         const token = await auth.getToken();
-        const account = await readFile(accountFile, "utf8")
-          .then((raw) => JSON.parse(raw) as { id: string; name: string })
-          .catch(() => null);
+        const account = (await Bun.file(accountFile)
+          .json()
+          .catch(() => null)) as { id: string; name: string } | null;
         if (!account)
           throw new ORPCError("UNAUTHORIZED", {
             defined: true,
@@ -350,9 +350,9 @@ program
           .handler(async () => {
             try {
               await auth.getToken();
-              const account = await readFile(accountFile, "utf8")
-                .then((raw) => JSON.parse(raw) as { id: string; name: string })
-                .catch(() => null);
+              const account = (await Bun.file(accountFile)
+                .json()
+                .catch(() => null)) as { id: string; name: string } | null;
               return { authenticated: true, account };
             } catch {
               return { authenticated: false, account: null };

@@ -52,68 +52,43 @@ export const shell = {
     .errors(shellRouter.ls["~orpc"].errorMap)
     .input(shellSchemas.ls.input.extend({ tag: z.string().min(1) }))
     .output(shellSchemas.ls.output)
-    .handler(async ({ context, input }) =>
-      (await shellCall(context, input.tag)).ls({ path: input.path }),
+    .handler(async ({ context, input: { tag, ...args } }) =>
+      (await shellCall(context, tag)).ls(args),
     ),
   mkdir: shellProcedure
     .errors(shellRouter.mkdir["~orpc"].errorMap)
     .input(shellSchemas.mkdir.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
-    .handler(async ({ context, input }) => {
-      await (
-        await shellCall(context, input.tag)
-      ).mkdir({
-        path: input.path,
-        recursive: input.recursive,
-      });
+    .handler(async ({ context, input: { tag, ...args } }) => {
+      await (await shellCall(context, tag)).mkdir(args);
     }),
   touch: shellProcedure
     .errors(shellRouter.touch["~orpc"].errorMap)
     .input(shellSchemas.touch.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
-    .handler(async ({ context, input }) => {
-      await (
-        await shellCall(context, input.tag)
-      ).touch({
-        path: input.path,
-      });
+    .handler(async ({ context, input: { tag, ...args } }) => {
+      await (await shellCall(context, tag)).touch(args);
     }),
   cp: shellProcedure
     .errors(shellRouter.cp["~orpc"].errorMap)
     .input(shellSchemas.cp.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
-    .handler(async ({ context, input }) => {
-      await (
-        await shellCall(context, input.tag)
-      ).cp({
-        from: input.from,
-        to: input.to,
-        recursive: input.recursive,
-      });
+    .handler(async ({ context, input: { tag, ...args } }) => {
+      await (await shellCall(context, tag)).cp(args);
     }),
   rm: shellProcedure
     .errors(shellRouter.rm["~orpc"].errorMap)
     .input(shellSchemas.rm.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
-    .handler(async ({ context, input }) => {
-      await (
-        await shellCall(context, input.tag)
-      ).rm({
-        path: input.path,
-        recursive: input.recursive,
-      });
+    .handler(async ({ context, input: { tag, ...args } }) => {
+      await (await shellCall(context, tag)).rm(args);
     }),
   mv: shellProcedure
     .errors(shellRouter.mv["~orpc"].errorMap)
     .input(shellSchemas.mv.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
-    .handler(async ({ context, input }) => {
-      await (
-        await shellCall(context, input.tag)
-      ).mv({
-        from: input.from,
-        to: input.to,
-      });
+    .handler(async ({ context, input: { tag, ...args } }) => {
+      await (await shellCall(context, tag)).mv(args);
     }),
   findmnt: shellProcedure
     .errors(shellRouter.findmnt["~orpc"].errorMap)
@@ -285,12 +260,8 @@ export const shell = {
     .errors(shellRouter.umount["~orpc"].errorMap)
     .input(shellSchemas.umount.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
-    .handler(async ({ context, input }) => {
-      await (
-        await shellCall(context, input.tag, { refresh: true })
-      ).umount({
-        path: input.path,
-      });
+    .handler(async ({ context, input: { tag, ...args } }) => {
+      await (await shellCall(context, tag, { refresh: true })).umount(args);
     }),
   upload: shellProcedure
     .errors({ BAD_REQUEST: { status: 400 } })
