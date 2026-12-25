@@ -13,76 +13,92 @@ type AuthEnv = {
   Variables: { cred: Cred };
 };
 
-export const auth = some(
-  bearerAuth<AuthEnv>({
-    verifyToken: async (token, c) => {
-      try {
-        const { uid, gid, groups } = (await verify(
-          token,
-          env.SIGNING_KEY,
-          "HS256",
-        )) as unknown as Cred;
-        c.set("cred", { uid, gid, groups });
-        return true;
-      } catch {
-        return false;
-      }
+function createTokenAuth(): MiddlewareHandler<AuthEnv> {
+  const cache = new LRUCache<string, true, string>({
+    max: 100,
+    ttl: 300_000,
+    fetchMethod: async (_key, _stale, { context: token }) => {
+      const res = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      await res.body?.cancel();
+      return res.ok || undefined;
     },
-  }),
-  ((cache) =>
-    bearerAuth<AuthEnv>({
-      verifyToken: async (token, c) => {
-        const accountId: string = env.CF_ACCOUNT_ID;
-        if (!accountId) return false;
-        const ok = await cache.fetch(
-          createHash("sha256").update(`${accountId}:${token}`).digest("hex"),
-          { context: { accountId, token } },
-        );
-        if (!ok) return false;
-        c.set("cred", { uid: 0, gid: 0, groups: [] });
-        return true;
-      },
-    }))(
-    new LRUCache<string, true, { accountId: string; token: string }>({
-      max: 100,
-      ttl: 300_000,
-      fetchMethod: async (_key, _stale, { context: { accountId, token } }) => {
-        const res = await fetch(
-          `https://api.cloudflare.com/client/v4/accounts/${accountId}`,
-          { headers: { Authorization: `Bearer ${token}` } },
-        );
-        await res.body?.cancel();
-        return res.ok || undefined;
-      },
-    }),
-  ),
-  (c: Context<AuthEnv, string>) => {
-    const tls = (c.req.raw.cf as IncomingRequestCfProperties | undefined)
-      ?.tlsClientAuth;
-    if (
-      tls?.certVerified === "SUCCESS" &&
-      tls.certRevoked === "0" &&
-      tls.certSubjectDNRFC2253 ===
-        `CN=cf-fs-host-${createHash("sha256").update(new URL(c.req.url).hostname).digest("hex").slice(0, 24)}-client`
-    ) {
+  });
+
+  const verifyToken = async (token: string, c: Context<AuthEnv>) => {
+    try {
+      const { uid, gid, groups } = (await verify(
+        token,
+        env.SIGNING_KEY,
+        "HS256",
+      )) as unknown as Cred;
+      c.set("cred", { uid, gid, groups });
+      return true;
+    } catch {
+      const key = createHash("sha256")
+        .update(`${env.CF_ACCOUNT_ID}:${token}`)
+        .digest("hex");
+      if (!(await cache.fetch(key, { context: token }))) return false;
       c.set("cred", { uid: 0, gid: 0, groups: [] });
       return true;
     }
-    return false;
-  },
-  async (c: Context<AuthEnv, string>, next) => {
-    if (!env.USERNAME || !env.PASSWORD) throw new HTTPException(401);
-    const middleware: MiddlewareHandler<AuthEnv> = basicAuth({
-      username: env.USERNAME,
-      password: env.PASSWORD,
-    });
-    await middleware(c, async () => {
-      c.set("cred", { uid: 0, gid: 0, groups: [] });
+  };
+
+  return some(
+    bearerAuth<AuthEnv>({ verifyToken }),
+    async (c: Context<AuthEnv, string>, next) => {
+      const token = c.req.query("token");
+      if (!token || !(await verifyToken(token, c)))
+        throw new HTTPException(401);
       await next();
-    });
-  },
-  async (c: Context<AuthEnv, string>, next) => {
+    },
+  );
+}
+
+function createMtlsAuth(): MiddlewareHandler<AuthEnv> {
+  return async (c, next) => {
+    const tls = (c.req.raw.cf as IncomingRequestCfProperties | undefined)
+      ?.tlsClientAuth;
+    if (
+      tls?.certVerified !== "SUCCESS" ||
+      tls.certRevoked !== "0" ||
+      tls.certSubjectDNRFC2253 !==
+        `CN=cf-fs-host-${createHash("sha256").update(new URL(c.req.url).hostname).digest("hex").slice(0, 24)}-client`
+    )
+      throw new HTTPException(401);
+    c.set("cred", { uid: 0, gid: 0, groups: [] });
+    await next();
+  };
+}
+
+function createBasicAuth(): MiddlewareHandler<AuthEnv> {
+  return basicAuth({
+    verifyUser: (username, password, c) => {
+      if (
+        !env.USERNAME ||
+        !env.PASSWORD ||
+        username !== env.USERNAME ||
+        password !== env.PASSWORD
+      )
+        return false;
+      c.set("cred", { uid: 0, gid: 0, groups: [] });
+      return true;
+    },
+  });
+}
+
+function createAnonymousAuth(): MiddlewareHandler<AuthEnv> {
+  return async (c, next) => {
     c.set("cred", { uid: 65534, gid: 65534, groups: [] });
     await next();
-  },
+  };
+}
+
+export const auth = some(
+  createTokenAuth(),
+  createMtlsAuth(),
+  createBasicAuth(),
+  createAnonymousAuth(),
 );

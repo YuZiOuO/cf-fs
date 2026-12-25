@@ -3,8 +3,12 @@ import { useEffect, useRef, useState } from "hono/jsx/dom";
 import { defaultOptions, Upload } from "tus-js-client";
 import type { UploadAppType } from "../upload";
 
+const token = new URLSearchParams(location.search).get("token");
+const headers: Record<string, string> = token
+  ? { Authorization: `Bearer ${token}` }
+  : {};
 const uploads = hc<UploadAppType>(location.origin, {
-  headers: { "Tus-Resumable": "1.0.0" },
+  headers: { "Tus-Resumable": "1.0.0", ...headers },
 });
 const parallelUploads = 6;
 
@@ -56,6 +60,7 @@ export function UploadForm({
     );
     const upload = new Upload(file, {
       endpoint: new URL("/", location.origin).href,
+      headers,
       // Match the storage part boundaries without buffering request bodies.
       chunkSize,
       parallelUploads: ends.length,
