@@ -8,7 +8,6 @@ fi
 
 litmus_username="test"
 litmus_password="test"
-litmus_root_token="litmus-root"
 
 base_url="http://127.0.0.1:8787"
 runtime_dir="$(mktemp -d "${TMPDIR:-/tmp}/litmus.XXXXXX")"
@@ -28,8 +27,7 @@ start_server() {
     --persist-to "$runtime_dir/state" \
     --log-level warn \
     --var "USERNAME:$litmus_username" \
-    --var "PASSWORD:$litmus_password" \
-    --var "ROOT_TOKEN:$litmus_root_token" &
+    --var "PASSWORD:$litmus_password" &
   server_pid=$!
 }
 
@@ -51,8 +49,8 @@ trap cleanup EXIT
 start_server
 wait_for_server
 curl --fail-with-body --silent --show-error \
+  -u "$litmus_username:$litmus_password" \
   -X POST "$base_url/__cf_fs/shell/mount" \
-  -H "Authorization: Bearer $litmus_root_token" \
   -H "Content-Type: application/json" \
   -d '{"json":{"path":"/","config":{"type":"r2","binding":"BUCKET"}}}'
 litmus -k "$base_url/" "$litmus_username" "$litmus_password" 2>&1 |

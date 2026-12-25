@@ -44,7 +44,8 @@
     ],
   },
   "vars": {
-    "ROOT_TOKEN": "",
+    "CF_ACCOUNT_ID": "",
+    "SIGNING_KEY": "",
   },
   "observability": {
     "enabled": false,

@@ -20,20 +20,18 @@ import { asset, procedure, type Context, type WranglerConfig } from "./context";
 const chunkSize = 16 * 1024 * 1024;
 const maxParallelUploads = 6;
 const shellProcedure = procedure.errors({
-  INSTANCE_NOT_READY: { status: 412 },
   UPSTREAM_FAILED: { status: 502 },
 });
 
-async function shellCall(
-  ctx: Context,
-  instanceTag: string,
-  options?: { refresh?: boolean },
-) {
-  const { baseUrl, rootToken } = await ctx.getInstance(instanceTag, options);
+async function shellCall(ctx: Context, instanceTag: string) {
+  const [{ baseUrl }, { token }] = await Promise.all([
+    ctx.getInstance(instanceTag),
+    ctx.options.auth(),
+  ]);
   return createORPCClient<RouterClient<typeof shellRouter>>(
     new RPCLink({
       url: `${baseUrl}/__cf_fs/shell`,
-      headers: () => ({ Authorization: `Bearer ${rootToken}` }),
+      headers: () => ({ Authorization: `Bearer ${token}` }),
       fetch: (req, init) =>
         fetch(req, init).catch((cause) => {
           throw new ORPCError("UPSTREAM_FAILED", {
@@ -76,6 +74,13 @@ export const shell = {
     .handler(async ({ context, input: { tag, ...args } }) => {
       await (await shellCall(context, tag)).chown(args);
     }),
+  su: shellProcedure
+    .errors(shellRouter.su["~orpc"].errorMap)
+    .input(shellSchemas.su.input.extend({ tag: z.string().min(1) }))
+    .output(shellSchemas.su.output)
+    .handler(async ({ context, input: { tag, ...args } }) =>
+      (await shellCall(context, tag)).su(args),
+    ),
   touch: shellProcedure
     .errors(shellRouter.touch["~orpc"].errorMap)
     .input(shellSchemas.touch.input.extend({ tag: z.string().min(1) }))
@@ -123,10 +128,17 @@ export const shell = {
       ),
     )
     .handler(async ({ context, input }) => {
-      const { bindings } = await context.getInstance(input.tag, {
-        refresh: true,
-      });
-      const records = await (await shellCall(context, input.tag)).findmnt();
+      const [{ cloudflare, account }, { worker }] = await Promise.all([
+        context.cf(),
+        context.getInstance(input.tag),
+      ]);
+      const [{ bindings = [] }, records] = await Promise.all([
+        cloudflare.workers.scripts.scriptAndVersionSettings.get(
+          worker,
+          account,
+        ),
+        (await shellCall(context, input.tag)).findmnt(),
+      ]);
       const r2Buckets = new Map(
         bindings.flatMap((binding) =>
           binding.type === "r2_bucket"
@@ -186,12 +198,15 @@ export const shell = {
     )
     .handler(async ({ context, input, errors }) => {
       const { cloudflare, account } = await context.cf();
-      const { bindings, worker } = await context.getInstance(input.tag, {
-        refresh: true,
-      });
+      const { worker } = await context.getInstance(input.tag);
       const api = await shellCall(context, input.tag);
 
       if (input.type === "r2") {
+        const { bindings = [] } =
+          await cloudflare.workers.scripts.scriptAndVersionSettings.get(
+            worker,
+            account,
+          );
         const name = input.name ?? "default";
         const bucket = `${worker}-${name}`;
         if (!/^[a-z0-9][a-z0-9-]*$/.test(name) || bucket.length > 63)
@@ -241,7 +256,6 @@ export const shell = {
             `/accounts/${account.account_id}/workers/scripts/${worker}/settings`,
             { body: form },
           );
-          context.clearInstanceCache(input.tag);
         }
 
         await api.mount({
@@ -275,7 +289,7 @@ export const shell = {
     .input(shellSchemas.umount.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
-      await (await shellCall(context, tag, { refresh: true })).umount(args);
+      await (await shellCall(context, tag)).umount(args);
     }),
   upload: shellProcedure
     .errors({ BAD_REQUEST: { status: 400 } })
@@ -296,7 +310,10 @@ export const shell = {
         throw errors.BAD_REQUEST({
           message: `Local file not found: ${input.localPath}`,
         });
-      const { baseUrl, rootToken } = await context.getInstance(input.tag);
+      const [{ baseUrl }, { token }] = await Promise.all([
+        context.getInstance(input.tag),
+        context.options.auth(),
+      ]);
       const pathname = vPath.toPathname(vPath.fromPathname(input.path));
       const count = Math.min(
         maxParallelUploads,
@@ -310,7 +327,7 @@ export const shell = {
       );
       const uploads = hc<UploadAppType>(baseUrl, {
         headers: {
-          Authorization: `Bearer ${rootToken}`,
+          Authorization: `Bearer ${token}`,
           "Tus-Resumable": "1.0.0",
         },
       });
@@ -339,7 +356,7 @@ export const shell = {
       const { promise: done, resolve, reject } = Promise.withResolvers<void>();
       const upload = new Upload(file, {
         endpoint: new URL("/", baseUrl).href,
-        headers: { Authorization: `Bearer ${rootToken}` },
+        headers: { Authorization: `Bearer ${token}` },
         // Use Bun's native fetch instead of tus's NodeHttpStack (node:https) so progress only advances on server-confirmed offsets.
         httpStack: {
           getName: () => "BunFetchHttpStack",
@@ -447,7 +464,10 @@ export const shell = {
     )
     .handler(async function* ({ context, input, signal, errors }) {
       signal?.throwIfAborted();
-      const { baseUrl, rootToken } = await context.getInstance(input.tag);
+      const [{ baseUrl }, { token }] = await Promise.all([
+        context.getInstance(input.tag),
+        context.options.auth(),
+      ]);
       const fail = (cause: unknown): never => {
         throw errors.UPSTREAM_FAILED({
           message: `Download "${input.path}" failed: ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -457,7 +477,7 @@ export const shell = {
       const d = await downloadFile({
         url: `${baseUrl}${vPath.toPathname(vPath.fromPathname(input.path))}?download`,
         savePath: input.localPath,
-        headers: { Authorization: `Bearer ${rootToken}` },
+        headers: { Authorization: `Bearer ${token}` },
         cliProgress: false,
       }).catch(fail);
       const pub = new EventPublisher<{

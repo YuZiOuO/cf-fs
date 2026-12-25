@@ -1,4 +1,4 @@
-import { ORPCError, os } from "@orpc/server";
+import { os } from "@orpc/server";
 import Cloudflare from "cloudflare";
 import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { createHash } from "node:crypto";
@@ -38,21 +38,7 @@ export const asset = (name: "dist/index.js" | "wrangler.jsonc") => {
 };
 
 export function createContext(options: ClientOptions) {
-  const cache = new Map<
-    string,
-    {
-      worker: string;
-      baseUrl: string;
-      rootToken: string;
-      bindings: NonNullable<
-        Awaited<
-          ReturnType<
-            Cloudflare["workers"]["scripts"]["scriptAndVersionSettings"]["get"]
-          >
-        >["bindings"]
-      >;
-    }
-  >();
+  const cache = new Map<string, { worker: string; baseUrl: string }>();
 
   async function cf() {
     const { token, accountId } = await options.auth();
@@ -76,20 +62,6 @@ export function createContext(options: ClientOptions) {
     }
     const { cloudflare, account } = await cf();
     const worker = workerName(tag);
-    const { bindings = [] } =
-      await cloudflare.workers.scripts.scriptAndVersionSettings.get(
-        worker,
-        account,
-      );
-    const rootToken = bindings.find(
-      (b) => b.type === "plain_text" && b.name === "ROOT_TOKEN",
-    );
-    if (rootToken?.type !== "plain_text" || !rootToken.text)
-      throw new ORPCError("INSTANCE_NOT_READY", {
-        status: 412,
-        defined: true,
-        message: `Instance "${tag}" is missing ROOT_TOKEN. Run \`cf-fs deploy\` to update it.`,
-      });
     const [{ subdomain }, { result: domains }] = await Promise.all([
       cloudflare.workers.subdomains.get(account),
       cloudflare.workers.domains.list(account),
@@ -100,8 +72,6 @@ export function createContext(options: ClientOptions) {
       baseUrl: customDomain
         ? `https://${customDomain.hostname}`
         : `https://${worker}.${subdomain}.workers.dev`,
-      rootToken: rootToken.text,
-      bindings,
     };
     cache.set(tag, resolved);
     return resolved;

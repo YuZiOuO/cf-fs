@@ -85,14 +85,6 @@ export const instances = {
             ]
           : [],
       );
-      const existingRootToken = existingBindings.find(
-        (binding) =>
-          binding.type === "plain_text" && binding.name === "ROOT_TOKEN",
-      );
-      const rootToken =
-        existingRootToken?.type === "plain_text" && existingRootToken.text
-          ? existingRootToken.text
-          : randomBytes(32).toString("hex");
       const { durable_objects, ...config } = Bun.JSONC.parse(
         await asset("wrangler.jsonc").text(),
       ) as WranglerConfig;
@@ -121,7 +113,18 @@ export const instances = {
               type: "durable_object_namespace" as const,
             })),
             ...existingR2Bindings,
-            { name: "ROOT_TOKEN", type: "plain_text", text: rootToken },
+            {
+              name: "CF_ACCOUNT_ID",
+              type: "plain_text" as const,
+              text: account.account_id,
+            },
+            existingBindings.some((b) => b.name === "SIGNING_KEY")
+              ? { name: "SIGNING_KEY", type: "inherit" as const }
+              : {
+                  name: "SIGNING_KEY",
+                  type: "secret_text" as const,
+                  text: randomBytes(32).toString("hex"),
+                },
             ...(basicAuth
               ? [
                   {
