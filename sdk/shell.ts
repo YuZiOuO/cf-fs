@@ -12,7 +12,8 @@ import { createHash } from "node:crypto";
 import { downloadFile } from "ipull";
 import { Upload } from "tus-js-client";
 import { z } from "zod";
-import { router as shellRouter, shellSchemas } from "../src/apps/shell";
+import type { router as shellRouter } from "../src/apps/shell";
+import { shellErrors, shellSchemas } from "../src/apps/shell/schema";
 import type { UploadAppType } from "../src/apps/upload";
 import * as vPath from "../src/vPath";
 import { procedure, workerConfig, type Context } from "./context";
@@ -21,6 +22,7 @@ const chunkSize = 16 * 1024 * 1024;
 const maxParallelUploads = 6;
 const shellProcedure = procedure.errors({
   UPSTREAM_FAILED: { status: 502 },
+  ...shellErrors,
 });
 
 async function shellCall(ctx: Context, instanceTag: string) {
@@ -47,70 +49,60 @@ async function shellCall(ctx: Context, instanceTag: string) {
 
 export const shell = {
   ls: shellProcedure
-    .errors(shellRouter.ls["~orpc"].errorMap)
     .input(shellSchemas.ls.input.extend({ tag: z.string().min(1) }))
     .output(shellSchemas.ls.output)
     .handler(async ({ context, input: { tag, ...args } }) =>
       (await shellCall(context, tag)).ls(args),
     ),
   mkdir: shellProcedure
-    .errors(shellRouter.mkdir["~orpc"].errorMap)
     .input(shellSchemas.mkdir.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
       await (await shellCall(context, tag)).mkdir(args);
     }),
   chmod: shellProcedure
-    .errors(shellRouter.chmod["~orpc"].errorMap)
     .input(shellSchemas.chmod.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
       await (await shellCall(context, tag)).chmod(args);
     }),
   chown: shellProcedure
-    .errors(shellRouter.chown["~orpc"].errorMap)
     .input(shellSchemas.chown.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
       await (await shellCall(context, tag)).chown(args);
     }),
   su: shellProcedure
-    .errors(shellRouter.su["~orpc"].errorMap)
     .input(shellSchemas.su.input.extend({ tag: z.string().min(1) }))
     .output(shellSchemas.su.output)
     .handler(async ({ context, input: { tag, ...args } }) =>
       (await shellCall(context, tag)).su(args),
     ),
   touch: shellProcedure
-    .errors(shellRouter.touch["~orpc"].errorMap)
     .input(shellSchemas.touch.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
       await (await shellCall(context, tag)).touch(args);
     }),
   cp: shellProcedure
-    .errors(shellRouter.cp["~orpc"].errorMap)
     .input(shellSchemas.cp.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
       await (await shellCall(context, tag)).cp(args);
     }),
   rm: shellProcedure
-    .errors(shellRouter.rm["~orpc"].errorMap)
     .input(shellSchemas.rm.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
       await (await shellCall(context, tag)).rm(args);
     }),
   mv: shellProcedure
-    .errors(shellRouter.mv["~orpc"].errorMap)
     .input(shellSchemas.mv.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
       await (await shellCall(context, tag)).mv(args);
     }),
   findmnt: shellProcedure
-    .errors(shellRouter.findmnt["~orpc"].errorMap)
     .input(z.object({ tag: z.string().min(1) }))
     .output(
       z.array(
@@ -167,7 +159,6 @@ export const shell = {
   mount: shellProcedure
     .errors({
       INVALID_BUCKET_NAME: { status: 400 },
-      ...shellRouter.mount["~orpc"].errorMap,
     })
     .input(
       z.discriminatedUnion("type", [
@@ -282,7 +273,6 @@ export const shell = {
       };
     }),
   umount: shellProcedure
-    .errors(shellRouter.umount["~orpc"].errorMap)
     .input(shellSchemas.umount.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
