@@ -19,6 +19,19 @@ import {
 } from "../../shell";
 
 export const shellSchemas = {
+  chown: {
+    input: z.object({
+      path: z.string().min(1),
+      uid: z.int().min(-1).max(0xfffffffe),
+      gid: z.int().min(-1).max(0xfffffffe),
+    }),
+  },
+  chmod: {
+    input: z.object({
+      path: z.string().min(1),
+      mode: z.int().min(0).max(0o777),
+    }),
+  },
   ls: {
     input: z.object({ path: z.string().min(1) }),
     output: z.array(
@@ -26,6 +39,8 @@ export const shellSchemas = {
         name: z.string(),
         kind: z.enum(["file", "dir"]),
         size: z.number(),
+        uid: z.number(),
+        gid: z.number(),
         permission: z.number(),
         modifiedTime: z.number(),
       }),
@@ -86,6 +101,7 @@ export const shellSchemas = {
 const procedure = os
   .$context<{ fs: VirtualFileSystem }>()
   .errors({
+    EACCES: { status: 403 },
     ENOENT: { status: 404 },
     EEXIST: { status: 409 },
     ENOTDIR: { status: 400 },
@@ -112,6 +128,16 @@ const procedure = os
   });
 
 export const router = {
+  chown: procedure
+    .input(shellSchemas.chown.input)
+    .handler(({ context, input }) =>
+      context.fs.userOperations.chown(input.path, input.uid, input.gid),
+    ),
+  chmod: procedure
+    .input(shellSchemas.chmod.input)
+    .handler(({ context, input }) =>
+      context.fs.userOperations.chmod(input.path, convert.stat(input.mode)),
+    ),
   ls: procedure
     .input(shellSchemas.ls.input)
     .handler(async ({ context, input }) =>

@@ -3,11 +3,17 @@ import { LazyFile } from "@remix-run/lazy-file";
 import { createFileResponse } from "@remix-run/response/file";
 import { Hono } from "hono";
 import { contentType } from "mime-types";
-import { ENOENT } from "../../fs/errors";
+import { EACCES, ENOENT } from "../../fs/errors";
 import type { VirtualFileSystem } from "../../fs/interface";
 import * as vPath from "../../vPath";
 
-const download = new Hono<{ Variables: { fs: VirtualFileSystem } }>();
+const download = new Hono<{ Variables: { fs: VirtualFileSystem } }>().onError(
+  (err, c) => {
+    if (err instanceof EACCES) return c.text("Forbidden", 403);
+    if (err instanceof ENOENT) return c.text(err.message, 404);
+    throw err;
+  },
+);
 
 download.get("*", async (c, next) => {
   const requestUrl = new URL(c.req.url);
@@ -21,15 +27,9 @@ download.get("*", async (c, next) => {
   }
 
   const fs = c.get("fs");
-  let stat;
-  try {
-    stat = await fs.userOperations.stat(path);
-  } catch (err) {
-    if (err instanceof ENOENT) return c.text(err.message, 404);
-    throw err;
-  }
+  const stat = await fs.userOperations.stat(path);
   if (stat.kind !== "file") return c.text("Is a directory", 400);
-
+  await fs.userOperations.pread(path, 0, 0);
   const file = new LazyFile(
     {
       byteLength: stat.size,

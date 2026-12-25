@@ -62,6 +62,20 @@ export const shell = {
     .handler(async ({ context, input: { tag, ...args } }) => {
       await (await shellCall(context, tag)).mkdir(args);
     }),
+  chmod: shellProcedure
+    .errors(shellRouter.chmod["~orpc"].errorMap)
+    .input(shellSchemas.chmod.input.extend({ tag: z.string().min(1) }))
+    .output(z.void())
+    .handler(async ({ context, input: { tag, ...args } }) => {
+      await (await shellCall(context, tag)).chmod(args);
+    }),
+  chown: shellProcedure
+    .errors(shellRouter.chown["~orpc"].errorMap)
+    .input(shellSchemas.chown.input.extend({ tag: z.string().min(1) }))
+    .output(z.void())
+    .handler(async ({ context, input: { tag, ...args } }) => {
+      await (await shellCall(context, tag)).chown(args);
+    }),
   touch: shellProcedure
     .errors(shellRouter.touch["~orpc"].errorMap)
     .input(shellSchemas.touch.input.extend({ tag: z.string().min(1) }))

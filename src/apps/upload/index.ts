@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { constants } from "node:fs";
 import { dirname, join } from "node:path/posix";
 import { z } from "zod";
-import { ENOENT } from "../../fs/errors";
+import { EACCES, ENOENT } from "../../fs/errors";
 import type { VirtualFileSystem } from "../../fs/interface";
 import * as shell from "../../shell";
 import * as vPath from "../../vPath";
@@ -57,6 +57,7 @@ class UploadStore extends DataStore {
 
 const app = new Hono<{ Bindings: { fs: VirtualFileSystem } }>()
   .onError((error, c) => {
+    if (error instanceof EACCES) return c.text("Forbidden", 403);
     if (error instanceof ENOENT) return c.body(null, 404);
     throw error;
   })
@@ -134,6 +135,10 @@ const app = new Hono<{ Bindings: { fs: VirtualFileSystem } }>()
     const server = new Server({
       path: "/",
       datastore: store,
+      onResponseError: (_, error) =>
+        error instanceof EACCES
+          ? { status_code: 403, body: "Forbidden" }
+          : undefined,
     });
     // Keep tus protocol handling while bypassing its Node stream adapter.
     Object.assign(server.handlers.PATCH, {
