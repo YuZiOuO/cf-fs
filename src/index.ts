@@ -1,4 +1,3 @@
-import { HTTPException } from "hono/http-exception";
 import { Hono } from "hono";
 import { auth } from "./auth";
 import webdav from "./apps/webdav";
@@ -6,18 +5,16 @@ import browser from "./apps/browser";
 import download from "./apps/download";
 import upload from "./apps/upload";
 import shell from "./apps/shell";
-import { createFileSystem, type IVirtualFileSystem } from "./fs";
+import { VirtualFileSystem, type Cred, type IVirtualFileSystem } from "./fs";
 
 const app = new Hono<{
-  Bindings: CloudflareBindings;
-  Variables: { fs: IVirtualFileSystem; user: string };
+  Variables: {
+    cred: Cred;
+    fs: IVirtualFileSystem;
+  };
 }>()
   .use("*", auth, (c, next) => {
-    c.set("fs", createFileSystem(c.env));
-    return next();
-  })
-  .use("/__cf_fs/shell/*", (c, next) => {
-    if (c.get("user") !== "root") throw new HTTPException(401);
+    c.set("fs", new VirtualFileSystem(c.get("cred")));
     return next();
   })
   .route("/__cf_fs/shell", shell)

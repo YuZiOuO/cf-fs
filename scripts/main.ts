@@ -11,7 +11,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { z } from "zod";
 import pkg from "../package.json" with { type: "json" };
-import { CfFs, sdkRouter } from "../sdk";
+import { CfFs } from "../sdk";
+import { domains } from "../sdk/domains";
+import { instances } from "../sdk/instances";
+import { shell } from "../sdk/shell";
 import { procedure } from "../sdk/context";
 
 const clientId = "71ae241f48b639966dc6f9a4ebe832c4";
@@ -423,7 +426,9 @@ program
             rpcClient.context.clearInstanceCache();
           }),
       },
-      ...sdkRouter,
+      instances,
+      domains,
+      shell,
     };
 
     if (schema) {

@@ -1,9 +1,10 @@
-import { ORPCError, os } from "@orpc/server";
+import { os } from "@orpc/server";
 import Cloudflare from "cloudflare";
-import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { createHash } from "node:crypto";
-import workerBundle from "../dist/index.js" with { type: "text" };
-import wranglerConfig from "../wrangler.jsonc" with { type: "text" };
+import workerBundle from "../.cloudflare/output/v1/workers/default/bundle/index.js" with { type: "text" };
+import workerConfig from "../.cloudflare/output/v1/workers/default/worker.config.json";
+
+export { workerBundle, workerConfig };
 
 export interface AuthContext {
   accountId: string;
@@ -14,45 +15,11 @@ export interface ClientOptions {
   auth: () => AuthContext | Promise<AuthContext>;
 }
 
-export type WranglerConfig = Pick<
-  ScriptUpdateParams.Metadata,
-  | "compatibility_date"
-  | "compatibility_flags"
-  | "exports"
-  | "observability"
-  | "placement"
-> & {
-  durable_objects: { bindings: { name: string; class_name: string }[] };
-};
-
 export const workerName = (tag: string) =>
   `cf-fs-${createHash("sha256").update(tag).digest("hex").slice(0, 32)}`;
 
-export const asset = (name: "dist/index.js" | "wrangler.jsonc") => {
-  switch (name) {
-    case "dist/index.js":
-      return new Blob([workerBundle]);
-    case "wrangler.jsonc":
-      return new Blob([wranglerConfig]);
-  }
-};
-
 export function createContext(options: ClientOptions) {
-  const cache = new Map<
-    string,
-    {
-      worker: string;
-      baseUrl: string;
-      rootToken: string;
-      bindings: NonNullable<
-        Awaited<
-          ReturnType<
-            Cloudflare["workers"]["scripts"]["scriptAndVersionSettings"]["get"]
-          >
-        >["bindings"]
-      >;
-    }
-  >();
+  const cache = new Map<string, { worker: string; baseUrl: string }>();
 
   async function cf() {
     const { token, accountId } = await options.auth();
@@ -76,20 +43,6 @@ export function createContext(options: ClientOptions) {
     }
     const { cloudflare, account } = await cf();
     const worker = workerName(tag);
-    const { bindings = [] } =
-      await cloudflare.workers.scripts.scriptAndVersionSettings.get(
-        worker,
-        account,
-      );
-    const rootToken = bindings.find(
-      (b) => b.type === "plain_text" && b.name === "ROOT_TOKEN",
-    );
-    if (rootToken?.type !== "plain_text" || !rootToken.text)
-      throw new ORPCError("INSTANCE_NOT_READY", {
-        status: 412,
-        defined: true,
-        message: `Instance "${tag}" is missing ROOT_TOKEN. Run \`cf-fs deploy\` to update it.`,
-      });
     const [{ subdomain }, { result: domains }] = await Promise.all([
       cloudflare.workers.subdomains.get(account),
       cloudflare.workers.domains.list(account),
@@ -100,8 +53,6 @@ export function createContext(options: ClientOptions) {
       baseUrl: customDomain
         ? `https://${customDomain.hostname}`
         : `https://${worker}.${subdomain}.workers.dev`,
-      rootToken: rootToken.text,
-      bindings,
     };
     cache.set(tag, resolved);
     return resolved;

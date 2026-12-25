@@ -1,7 +1,15 @@
 import type { Permission } from "unix-permissions";
 import type { Dentry, Inode, MountConfig } from "../drivers";
 
+export interface Cred {
+  uid: number;
+  gid: number;
+  groups?: readonly number[];
+}
+
 export interface Stat {
+  uid: number;
+  gid: number;
   kind: Inode["kind"];
   size: number;
   permission: Permission;
@@ -16,24 +24,24 @@ export interface VirtualFileSystem {
   listMounts(): Promise<MountRecord[]>;
 
   userOperations: {
-    splice(
+    pwrite(
       path: Dentry,
       data: ReadableStream<Uint8Array>,
       size: number,
-      offset?: number,
-      flags?: number,
+      options?: { offset?: number; flags?: number; mode?: Permission },
     ): Promise<void>;
     pread(
       path: Dentry,
       offset?: number,
       length?: number,
     ): Promise<ReadableStream<Uint8Array>>;
-    mkdir(path: Dentry): Promise<void>;
+    mkdir(path: Dentry, mode: Permission): Promise<void>;
     remove(path: Dentry): Promise<void>;
     rename(from: Dentry, to: Dentry): Promise<void>;
     readdir(path: Dentry): Promise<Dentry[]>;
     stat(path: Dentry): Promise<Stat>;
     chmod(path: Dentry, mode: Permission): Promise<void>;
+    chown(path: Dentry, uid: number, gid: number): Promise<void>;
     getXAttr(path: Dentry, key: string): Promise<string | null>;
     setXAttr(path: Dentry, key: string, value: string): Promise<void>;
     listXAttrs(path: Dentry): Promise<Record<string, string>>;

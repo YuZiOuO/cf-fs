@@ -2,7 +2,7 @@ import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { randomBytes } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
-import { asset, procedure, workerName, type WranglerConfig } from "./context";
+import { procedure, workerBundle, workerConfig, workerName } from "./context";
 
 const marker = "cf-fs-managed";
 const tagPrefix = "cf-fs-instance:";
@@ -85,22 +85,10 @@ export const instances = {
             ]
           : [],
       );
-      const existingRootToken = existingBindings.find(
-        (binding) =>
-          binding.type === "plain_text" && binding.name === "ROOT_TOKEN",
-      );
-      const rootToken =
-        existingRootToken?.type === "plain_text" && existingRootToken.text
-          ? existingRootToken.text
-          : randomBytes(32).toString("hex");
-      const { durable_objects, ...config } = Bun.JSONC.parse(
-        await asset("wrangler.jsonc").text(),
-      ) as WranglerConfig;
-
       const form = new FormData();
       form.set(
         "index.js",
-        new Blob([asset("dist/index.js")], {
+        new Blob([workerBundle], {
           type: "application/javascript+module",
         }),
         "index.js",
@@ -108,20 +96,28 @@ export const instances = {
       form.set(
         "metadata",
         JSON.stringify({
-          compatibility_date: config.compatibility_date,
-          compatibility_flags: config.compatibility_flags,
-          exports: config.exports,
-          observability: config.observability,
-          placement: config.placement,
+          compatibility_date: workerConfig.compatibilityDate,
+          compatibility_flags: workerConfig.compatibilityFlags,
+          exports:
+            workerConfig.exports as ScriptUpdateParams.Metadata["exports"],
+          placement:
+            workerConfig.placement as ScriptUpdateParams.Metadata["placement"],
           main_module: "index.js",
           tags: [marker, `${tagPrefix}${tag}`],
           bindings: [
-            ...durable_objects.bindings.map((binding) => ({
-              ...binding,
-              type: "durable_object_namespace" as const,
-            })),
             ...existingR2Bindings,
-            { name: "ROOT_TOKEN", type: "plain_text", text: rootToken },
+            {
+              name: "CF_ACCOUNT_ID",
+              type: "plain_text" as const,
+              text: account.account_id,
+            },
+            existingBindings.some((b) => b.name === "SIGNING_KEY")
+              ? { name: "SIGNING_KEY", type: "inherit" as const }
+              : {
+                  name: "SIGNING_KEY",
+                  type: "secret_text" as const,
+                  text: randomBytes(32).toString("hex"),
+                },
             ...(basicAuth
               ? [
                   {

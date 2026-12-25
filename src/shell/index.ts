@@ -45,13 +45,13 @@ export async function mkdir(
   options?: { recursive?: boolean },
 ) {
   if (!options?.recursive) {
-    await fs.userOperations.mkdir(path);
+    await fs.userOperations.mkdir(path, "rwx------");
     return;
   }
   const parts = resolve("/", path).split("/").filter(Boolean);
   for (let i = 1; i <= parts.length; i++)
     await fs.userOperations
-      .mkdir(`/${parts.slice(0, i).join("/")}`)
+      .mkdir(`/${parts.slice(0, i).join("/")}`, "rwx------")
       .catch((e) => {
         if (!(e instanceof EEXIST)) throw e;
       });
@@ -77,7 +77,10 @@ export async function touch(fs: VirtualFileSystem, path: string) {
     await fs.userOperations.stat(path);
   } catch (err) {
     if (!(err instanceof ENOENT)) throw err;
-    await fs.userOperations.splice(path, new Blob().stream(), 0);
+    await fs.userOperations.pwrite(path, new Blob().stream(), 0, {
+      flags: constants.O_CREAT,
+      mode: "rw-------",
+    });
   }
 }
 
@@ -94,24 +97,20 @@ export async function cp(
 
   const stat = await fs.userOperations.stat(from);
   if (stat.kind === "dir") {
-    await fs.userOperations.mkdir(to);
+    await fs.userOperations.mkdir(to, stat.permission);
   } else {
     const input = await fs.userOperations.pread(from);
     try {
-      await fs.userOperations.splice(
-        to,
-        input,
-        stat.size,
-        0,
-        constants.O_TRUNC,
-      );
+      await fs.userOperations.pwrite(to, input, stat.size, {
+        flags: constants.O_CREAT | constants.O_TRUNC,
+        mode: stat.permission,
+      });
     } catch (err) {
       await input.cancel().catch(() => {});
       throw err;
     }
   }
 
-  await fs.userOperations.chmod(to, stat.permission);
   for (const [key, value] of Object.entries(
     await fs.userOperations.listXAttrs(from),
   ))

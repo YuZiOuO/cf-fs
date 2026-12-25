@@ -22,6 +22,7 @@ import {
   type User,
 } from "nephele";
 import {
+  EACCES,
   EEXIST,
   EBUSY,
   ENOTEMPTY,
@@ -123,6 +124,7 @@ class VfsResource implements Resource {
       .catch((err) => {
         if (err instanceof ENOENT || err instanceof ENOTDIR)
           throw new ResourceNotFoundError(err.message);
+        if (err instanceof EACCES) throw new ForbiddenError(err.message);
         throw err;
       }));
   }
@@ -154,6 +156,7 @@ class VfsResource implements Resource {
         if (err instanceof ENOENT) throw new ResourceNotFoundError(err.message);
         if (err instanceof ENOTDIR)
           throw new MethodNotSupportedError(err.message);
+        if (err instanceof EACCES) throw new ForbiddenError(err.message);
         throw err;
       });
     return Promise.all(
@@ -174,6 +177,7 @@ class VfsResource implements Resource {
           throw new ResourceNotFoundError(err.message);
         if (err instanceof EISDIR)
           throw new MethodNotSupportedError(err.message);
+        if (err instanceof EACCES) throw new ForbiddenError(err.message);
         throw err;
       });
     // Keep the native body unlocked until a Node consumer actually reads it.
@@ -197,19 +201,19 @@ class VfsResource implements Resource {
     if (!Number.isSafeInteger(size) || size < 0)
       throw new BadRequestError("Content-Length is required for PUT");
     await this.fs.userOperations
-      .splice(
+      .pwrite(
         this.path,
         (this.adapter.requestBody ??
           Readable.toWeb(input)) as unknown as ReadableStream<Uint8Array>,
         size,
-        0,
-        constants.O_TRUNC,
+        { flags: constants.O_CREAT | constants.O_TRUNC, mode: "rw-------" },
       )
       .catch((err) => {
         if (err instanceof ENOENT || err instanceof ENOTDIR)
           throw new ResourceTreeNotCompleteError(err.message);
         if (err instanceof EISDIR)
           throw new MethodNotSupportedError(err.message);
+        if (err instanceof EACCES) throw new ForbiddenError(err.message);
         throw err;
       });
     this.snapshot = undefined;
@@ -217,20 +221,21 @@ class VfsResource implements Resource {
 
   async create() {
     try {
-      if (this.collection) await this.fs.userOperations.mkdir(this.path);
+      if (this.collection)
+        await this.fs.userOperations.mkdir(this.path, "rwx------");
       else
-        await this.fs.userOperations.splice(
+        await this.fs.userOperations.pwrite(
           this.path,
           new Response().body as ReadableStream<Uint8Array>,
           0,
-          0,
-          constants.O_TRUNC,
+          { flags: constants.O_CREAT | constants.O_TRUNC, mode: "rw-------" },
         );
     } catch (err) {
       if (err instanceof ENOENT || err instanceof ENOTDIR)
         throw new ResourceTreeNotCompleteError(err.message);
       if (err instanceof EEXIST || err instanceof EISDIR)
         throw new ResourceExistsError(err.message);
+      if (err instanceof EACCES) throw new ForbiddenError(err.message);
       throw err;
     }
     await this.stat();
@@ -243,7 +248,11 @@ class VfsResource implements Resource {
     } catch (err) {
       if (err instanceof ENOENT || err instanceof ENOTDIR)
         throw new ResourceNotFoundError(err.message);
-      if (err instanceof ENOTEMPTY || err instanceof EBUSY)
+      if (
+        err instanceof EACCES ||
+        err instanceof ENOTEMPTY ||
+        err instanceof EBUSY
+      )
         throw new ForbiddenError(err.message);
       throw err;
     }
@@ -263,7 +272,11 @@ class VfsResource implements Resource {
         throw new ResourceTreeNotCompleteError(err.message);
       }
       if (err instanceof EEXIST) throw new ResourceExistsError(err.message);
-      if (err instanceof EISDIR || err instanceof shell.InvalidDestinationError)
+      if (
+        err instanceof EACCES ||
+        err instanceof EISDIR ||
+        err instanceof shell.InvalidDestinationError
+      )
         throw new ForbiddenError(err.message);
       throw err;
     }
@@ -279,6 +292,7 @@ class VfsResource implements Resource {
         throw new ResourceTreeNotCompleteError(err.message);
       if (err instanceof EEXIST) throw new ResourceExistsError(err.message);
       if (
+        err instanceof EACCES ||
         err instanceof ENOTDIR ||
         err instanceof EISDIR ||
         err instanceof ENOTEMPTY ||
@@ -310,6 +324,7 @@ class VfsResource implements Resource {
       ).catch((err) => {
         if (err instanceof ENOENT || err instanceof ENOTDIR)
           throw new ResourceNotFoundError(err.message);
+        if (err instanceof EACCES) throw new ForbiddenError(err.message);
         throw err;
       });
       return JSON.parse(value ?? "{}") as Record<string, string | object>;
@@ -379,6 +394,7 @@ class VfsResource implements Resource {
           await this.fs.userOperations.funlock(lockToken);
         }
       } catch (err) {
+        if (err instanceof EACCES) throw new ForbiddenError(err.message);
         const error =
           err instanceof ENOENT || err instanceof ENOTDIR
             ? new ResourceNotFoundError(err.message)
@@ -435,10 +451,12 @@ class VfsResource implements Resource {
       this.adapter.readPropfindXAttrs(path) ??
       this.fs.userOperations.listXAttrs(path);
     const attributes = await listXAttrs(this.path).catch((err) => {
+      if (err instanceof EACCES) throw new ForbiddenError(err.message);
       if (!(err instanceof ENOENT)) throw err;
       location = dirname(this.path);
       return listXAttrs(location).catch((err) => {
         if (err instanceof ENOENT) return {};
+        if (err instanceof EACCES) throw new ForbiddenError(err.message);
         throw err;
       });
     });
@@ -496,12 +514,14 @@ class VfsResource implements Resource {
         try {
           await fs.setXAttr(path, key, value);
         } catch (err) {
+          if (err instanceof EACCES) throw new ForbiddenError(err.message);
           if (!(err instanceof ENOENT)) throw err;
           if (!provisional) throw new ResourceNotFoundError(err.message);
           location = dirname(path);
           await fs.setXAttr(location, key, value).catch((err) => {
             if (err instanceof ENOENT || err instanceof ENOTDIR)
               throw new ResourceTreeNotCompleteError(err.message);
+            if (err instanceof EACCES) throw new ForbiddenError(err.message);
             throw err;
           });
           return;
@@ -523,6 +543,7 @@ class VfsResource implements Resource {
       .catch((err) => {
         if (err instanceof ENOENT || err instanceof ENOTDIR)
           throw new ResourceNotFoundError(err.message);
+        if (err instanceof EACCES) throw new ForbiddenError(err.message);
         throw err;
       });
 }

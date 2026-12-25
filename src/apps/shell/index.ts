@@ -1,10 +1,12 @@
 import { os } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
+import { env } from "cloudflare:workers";
 import { Hono } from "hono";
+import { sign } from "hono/jwt";
 import { convert } from "unix-permissions";
 import { z } from "zod";
 import { FsError } from "../../fs/errors";
-import type { VirtualFileSystem } from "../../fs/interface";
+import type { Cred, VirtualFileSystem } from "../../fs/interface";
 import {
   cp,
   findmnt,
@@ -19,6 +21,35 @@ import {
 } from "../../shell";
 
 export const shellSchemas = {
+  su: {
+    input: z.object({
+      uid: z.int().min(0).max(0xfffffffe).default(0),
+      gid: z.int().min(0).max(0xfffffffe).default(0),
+      groups: z.array(z.int().min(0).max(0xfffffffe)).default([]),
+      ttl: z
+        .int()
+        .min(1)
+        .max(30 * 24 * 3600)
+        .default(900),
+    }),
+    output: z.object({
+      token: z.string(),
+      exp: z.number(),
+    }),
+  },
+  chown: {
+    input: z.object({
+      path: z.string().min(1),
+      uid: z.int().min(-1).max(0xfffffffe),
+      gid: z.int().min(-1).max(0xfffffffe),
+    }),
+  },
+  chmod: {
+    input: z.object({
+      path: z.string().min(1),
+      mode: z.int().min(0).max(0o777),
+    }),
+  },
   ls: {
     input: z.object({ path: z.string().min(1) }),
     output: z.array(
@@ -26,6 +57,8 @@ export const shellSchemas = {
         name: z.string(),
         kind: z.enum(["file", "dir"]),
         size: z.number(),
+        uid: z.number(),
+        gid: z.number(),
         permission: z.number(),
         modifiedTime: z.number(),
       }),
@@ -84,8 +117,9 @@ export const shellSchemas = {
 };
 
 const procedure = os
-  .$context<{ fs: VirtualFileSystem }>()
+  .$context<{ fs: VirtualFileSystem; cred: Cred }>()
   .errors({
+    EACCES: { status: 403 },
     ENOENT: { status: 404 },
     EEXIST: { status: 409 },
     ENOTDIR: { status: 400 },
@@ -112,6 +146,30 @@ const procedure = os
   });
 
 export const router = {
+  su: procedure
+    .input(shellSchemas.su.input)
+    .output(shellSchemas.su.output)
+    .handler(async ({ context, input, errors }) => {
+      if (context.cred.uid !== 0)
+        throw errors.EACCES({ message: "Permission denied" });
+      const exp = Math.floor(Date.now() / 1000) + input.ttl;
+      const token = await sign(
+        { uid: input.uid, gid: input.gid, groups: input.groups, exp },
+        env.SIGNING_KEY,
+        "HS256",
+      );
+      return { token, exp };
+    }),
+  chown: procedure
+    .input(shellSchemas.chown.input)
+    .handler(({ context, input }) =>
+      context.fs.userOperations.chown(input.path, input.uid, input.gid),
+    ),
+  chmod: procedure
+    .input(shellSchemas.chmod.input)
+    .handler(({ context, input }) =>
+      context.fs.userOperations.chmod(input.path, convert.stat(input.mode)),
+    ),
   ls: procedure
     .input(shellSchemas.ls.input)
     .handler(async ({ context, input }) =>
@@ -152,12 +210,14 @@ export const router = {
     .handler(({ context, input }) => umount(context.fs, input.path)),
 };
 
-export default new Hono<{ Variables: { fs: VirtualFileSystem } }>().all(
+export default new Hono<{
+  Variables: { cred: Cred; fs: VirtualFileSystem };
+}>().all(
   "*",
   ((handler) => async (c) => {
     const { matched, response } = await handler.handle(c.req.raw, {
       prefix: "/__cf_fs/shell",
-      context: { fs: c.get("fs") },
+      context: { fs: c.get("fs"), cred: c.get("cred") },
     });
     return matched ? response : c.notFound();
   })(new RPCHandler(router)),
