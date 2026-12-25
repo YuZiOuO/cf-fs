@@ -527,7 +527,7 @@ class VfsResource implements Resource {
           return;
         }
         if (location !== path) {
-          await fs.setXAttr(location, key, "");
+          await deleteLock(location, token);
           location = path;
         }
       },
