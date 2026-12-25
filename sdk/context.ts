@@ -1,9 +1,10 @@
 import { os } from "@orpc/server";
 import Cloudflare from "cloudflare";
-import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { createHash } from "node:crypto";
-import workerBundle from "../dist/index.js" with { type: "text" };
-import wranglerConfig from "../wrangler.jsonc" with { type: "text" };
+import workerBundle from "../.cloudflare/output/v1/workers/default/bundle/index.js" with { type: "text" };
+import workerConfig from "../.cloudflare/output/v1/workers/default/worker.config.json";
+
+export { workerBundle, workerConfig };
 
 export interface AuthContext {
   accountId: string;
@@ -14,28 +15,8 @@ export interface ClientOptions {
   auth: () => AuthContext | Promise<AuthContext>;
 }
 
-export type WranglerConfig = Pick<
-  ScriptUpdateParams.Metadata,
-  | "compatibility_date"
-  | "compatibility_flags"
-  | "exports"
-  | "observability"
-  | "placement"
-> & {
-  durable_objects: { bindings: { name: string; class_name: string }[] };
-};
-
 export const workerName = (tag: string) =>
   `cf-fs-${createHash("sha256").update(tag).digest("hex").slice(0, 32)}`;
-
-export const asset = (name: "dist/index.js" | "wrangler.jsonc") => {
-  switch (name) {
-    case "dist/index.js":
-      return new Blob([workerBundle]);
-    case "wrangler.jsonc":
-      return new Blob([wranglerConfig]);
-  }
-};
 
 export function createContext(options: ClientOptions) {
   const cache = new Map<string, { worker: string; baseUrl: string }>();

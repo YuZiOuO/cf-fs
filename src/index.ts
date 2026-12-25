@@ -5,17 +5,16 @@ import browser from "./apps/browser";
 import download from "./apps/download";
 import upload from "./apps/upload";
 import shell from "./apps/shell";
-import { createFileSystem, type Cred, type IVirtualFileSystem } from "./fs";
+import { VirtualFileSystem, type Cred, type IVirtualFileSystem } from "./fs";
 
 const app = new Hono<{
-  Bindings: CloudflareBindings;
   Variables: {
     cred: Cred;
     fs: IVirtualFileSystem;
   };
 }>()
   .use("*", auth, (c, next) => {
-    c.set("fs", createFileSystem(c.env, c.get("cred")));
+    c.set("fs", new VirtualFileSystem(c.get("cred")));
     return next();
   })
   .route("/__cf_fs/shell", shell)

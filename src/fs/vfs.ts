@@ -1,3 +1,4 @@
+import { exports } from "cloudflare:workers";
 import { constants } from "node:fs";
 import {
   basename,
@@ -36,8 +37,7 @@ import {
   rethrow,
 } from "./errors";
 import * as vPath from "../vPath";
-import { LOCK_TTL_MS, type LockManager } from "./lock";
-import type { MountManager } from "./mount";
+import { LOCK_TTL_MS } from "./lock";
 import { canAccess } from "./util";
 
 type CachedMount = MountRecord & { sb?: SuperBlock };
@@ -58,13 +58,9 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     { sbId: string; index: InodeIndex; renewal: ReturnType<typeof setInterval> }
   >();
 
-  constructor(
-    lockManager: DurableObjectNamespace<LockManager>,
-    mountManager: DurableObjectNamespace<MountManager>,
-    private readonly cred: Cred,
-  ) {
-    this.lockManager = lockManager.get(lockManager.idFromName("global"));
-    this.mountManager = mountManager.get(mountManager.idFromName("global"));
+  constructor(private readonly cred: Cred) {
+    this.lockManager = exports.LockManager.getByName("global");
+    this.mountManager = exports.MountManager.getByName("global");
   }
 
   private async loadMounts() {

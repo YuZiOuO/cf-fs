@@ -1,4 +1,4 @@
-import { DurableObject, env } from "cloudflare:workers";
+import { DurableObject, exports } from "cloudflare:workers";
 import { constants } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { Permission } from "unix-permissions";
@@ -39,9 +39,7 @@ export class DurableObjectSuperBlock implements SuperBlock {
   constructor(private readonly storeConfig: ObjectStoreConfig) {
     this.store = createObjectStore(storeConfig);
     this.id = this.store.id;
-    this.state = env.DurableObjectSuperBlockState.get(
-      env.DurableObjectSuperBlockState.idFromName(this.id),
-    );
+    this.state = exports.DurableObjectSuperBlockState.getByName(this.id);
   }
 
   async createInode<K extends Inode["kind"]>(init: {
@@ -249,7 +247,7 @@ export class DurableObjectSuperBlockState extends DurableObject {
     { index: number; promise: Promise<void>; done: () => void }
   >();
 
-  constructor(ctx: DurableObjectState, env: CloudflareBindings) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     void this.ctx.blockConcurrencyWhile(async () => {
       const { sql } = this.ctx.storage;

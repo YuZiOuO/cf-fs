@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import type { Context, MiddlewareHandler } from "hono";
 import { basicAuth } from "hono/basic-auth";
 import { bearerAuth } from "hono/bearer-auth";
@@ -9,7 +10,6 @@ import { createHash } from "node:crypto";
 import type { Cred } from "./fs";
 
 type AuthEnv = {
-  Bindings: CloudflareBindings;
   Variables: { cred: Cred };
 };
 
@@ -19,7 +19,7 @@ export const auth = some(
       try {
         const { uid, gid, groups } = (await verify(
           token,
-          c.env.SIGNING_KEY,
+          env.SIGNING_KEY,
           "HS256",
         )) as unknown as Cred;
         c.set("cred", { uid, gid, groups });
@@ -32,7 +32,7 @@ export const auth = some(
   ((cache) =>
     bearerAuth<AuthEnv>({
       verifyToken: async (token, c) => {
-        const accountId: string = c.env.CF_ACCOUNT_ID;
+        const accountId: string = env.CF_ACCOUNT_ID;
         if (!accountId) return false;
         const ok = await cache.fetch(
           createHash("sha256").update(`${accountId}:${token}`).digest("hex"),
@@ -71,10 +71,10 @@ export const auth = some(
     return false;
   },
   async (c: Context<AuthEnv, string>, next) => {
-    if (!c.env.USERNAME || !c.env.PASSWORD) throw new HTTPException(401);
+    if (!env.USERNAME || !env.PASSWORD) throw new HTTPException(401);
     const middleware: MiddlewareHandler<AuthEnv> = basicAuth({
-      username: c.env.USERNAME,
-      password: c.env.PASSWORD,
+      username: env.USERNAME,
+      password: env.PASSWORD,
     });
     await middleware(c, async () => {
       c.set("cred", { uid: 0, gid: 0, groups: [] });

@@ -1,12 +1,6 @@
 export { VirtualFileSystem } from "./vfs";
 export { LockManager } from "./lock";
 export { MountManager } from "./mount";
-import { VirtualFileSystem } from "./vfs";
-import type { Cred } from "./interface";
-
-export function createFileSystem(env: CloudflareBindings, cred: Cred) {
-  return new VirtualFileSystem(env.LockManager, env.MountManager, cred);
-}
 
 export type {
   Cred,

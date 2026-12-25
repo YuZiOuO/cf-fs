@@ -1,5 +1,6 @@
 import { os } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
+import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { sign } from "hono/jwt";
 import { convert } from "unix-permissions";
@@ -116,7 +117,7 @@ export const shellSchemas = {
 };
 
 const procedure = os
-  .$context<{ fs: VirtualFileSystem; env: CloudflareBindings; cred: Cred }>()
+  .$context<{ fs: VirtualFileSystem; cred: Cred }>()
   .errors({
     EACCES: { status: 403 },
     ENOENT: { status: 404 },
@@ -154,7 +155,7 @@ export const router = {
       const exp = Math.floor(Date.now() / 1000) + input.ttl;
       const token = await sign(
         { uid: input.uid, gid: input.gid, groups: input.groups, exp },
-        context.env.SIGNING_KEY,
+        env.SIGNING_KEY,
         "HS256",
       );
       return { token, exp };
@@ -210,14 +211,13 @@ export const router = {
 };
 
 export default new Hono<{
-  Bindings: CloudflareBindings;
   Variables: { cred: Cred; fs: VirtualFileSystem };
 }>().all(
   "*",
   ((handler) => async (c) => {
     const { matched, response } = await handler.handle(c.req.raw, {
       prefix: "/__cf_fs/shell",
-      context: { fs: c.get("fs"), env: c.env, cred: c.get("cred") },
+      context: { fs: c.get("fs"), cred: c.get("cred") },
     });
     return matched ? response : c.notFound();
   })(new RPCHandler(router)),

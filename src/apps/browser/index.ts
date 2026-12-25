@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { etag } from "hono/etag";
-import browserScript, { scriptPath } from "../../../.wrangler/browser";
+import browserScript, { scriptPath } from "virtual:browser";
 import { EACCES, ENOENT } from "../../fs/errors";
 import type { VirtualFileSystem } from "../../fs/interface";
 import { ls } from "../../shell";

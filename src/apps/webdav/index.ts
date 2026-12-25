@@ -1,4 +1,5 @@
 import { httpServerHandler } from "cloudflare:node";
+import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { createServer } from "nephele";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -13,37 +14,37 @@ const streams = new AsyncLocalStorage<{
   adapter?: VfsAdapter;
 }>();
 
-const port = 3000;
-createServer(
-  {
-    adapter: (request) => {
-      const state = streams.getStore()!;
-      if (state.adapter) return Promise.resolve(state.adapter);
-      const response = request.res!;
-      Object.defineProperty(response, "__webBody", {
-        set(body: ReadableStream<Uint8Array>) {
-          state.output = body;
-          response.end();
-        },
-      });
-      return Promise.resolve(
-        (state.adapter = new VfsAdapter(state.fs, request, state.input)),
-      );
+const bridge = httpServerHandler(
+  createServer(
+    {
+      adapter: (request) => {
+        const state = streams.getStore()!;
+        if (state.adapter) return Promise.resolve(state.adapter);
+        const response = request.res!;
+        Object.defineProperty(response, "__webBody", {
+          set(body: ReadableStream<Uint8Array>) {
+            state.output = body;
+            response.end();
+          },
+        });
+        return Promise.resolve(
+          (state.adapter = new VfsAdapter(state.fs, request, state.input)),
+        );
+      },
+      authenticator: {
+        authenticate: () =>
+          Promise.resolve({ username: streams.getStore()!.user }),
+        cleanAuthentication: () => Promise.resolve(),
+      },
     },
-    authenticator: {
-      authenticate: () =>
-        Promise.resolve({ username: streams.getStore()!.user }),
-      cleanAuthentication: () => Promise.resolve(),
-    },
-  },
-  { compression: false },
-)
-  .enable("trust proxy")
-  .listen(port);
-const bridge = httpServerHandler(port);
+    { compression: false },
+  )
+    .enable("trust proxy")
+    .listen(0)
+    .address() as { port: number },
+);
 
 export default new Hono<{
-  Bindings: CloudflareBindings;
   Variables: { fs: VirtualFileSystem; cred: Cred };
 }>().all("*", (c) =>
   streams.run(
@@ -60,7 +61,7 @@ export default new Hono<{
           headers,
           body: c.req.method === "PUT" ? null : c.req.raw.body,
         }) as Request<unknown, IncomingRequestCfProperties>,
-        c.env,
+        env,
         c.executionCtx as ExecutionContext,
       );
       if (response.status === 403 && c.get("cred").uid === 65534) {

@@ -1,8 +1,16 @@
 {
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["./worker-configuration.d.ts", "bun"],
+    "types": ["bun"],
     "composite": true
   },
-  "include": ["src/**/*.ts", "sdk", "scripts", ".wrangler/browser.ts"]
+  "include": [
+    "src/**/*.ts",
+    "sdk",
+    "scripts",
+    "test",
+    "cloudflare.config.ts",
+    "vite.config.ts",
+    ".cloudflare/types"
+  ]
 }

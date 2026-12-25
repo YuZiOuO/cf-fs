@@ -15,7 +15,7 @@ import { z } from "zod";
 import { router as shellRouter, shellSchemas } from "../src/apps/shell";
 import type { UploadAppType } from "../src/apps/upload";
 import * as vPath from "../src/vPath";
-import { asset, procedure, type Context, type WranglerConfig } from "./context";
+import { procedure, workerConfig, type Context } from "./context";
 
 const chunkSize = 16 * 1024 * 1024;
 const maxParallelUploads = 6;
@@ -238,14 +238,11 @@ export const shell = {
         if (
           !bindings.some((b) => b.type === "r2_bucket" && b.name === binding)
         ) {
-          const { exports } = Bun.JSONC.parse(
-            await asset("wrangler.jsonc").text(),
-          ) as WranglerConfig;
           const form = new FormData();
           form.set(
             "settings",
             JSON.stringify({
-              exports,
+              exports: workerConfig.exports,
               bindings: [
                 ...bindings.map(({ name }) => ({ name, type: "inherit" })),
                 { name: binding, type: "r2_bucket", bucket_name: bucket },
