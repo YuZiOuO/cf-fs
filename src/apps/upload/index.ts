@@ -142,12 +142,14 @@ const app = new Hono<{ Bindings: { fs: VirtualFileSystem } }>()
         upload: Upload,
       ) {
         const length = Number(c.req.header("Content-Length"));
-        await store.fs.userOperations.splice(
+        await store.fs.userOperations.pwrite(
           upload.storage!.path,
           body!,
           length,
-          Number(upload.metadata!.start) + upload.offset,
-          constants.O_DIRECT,
+          {
+            offset: Number(upload.metadata!.start) + upload.offset,
+            flags: constants.O_DIRECT,
+          },
         );
         upload.offset += length;
         await store.fs.userOperations.setXAttr(

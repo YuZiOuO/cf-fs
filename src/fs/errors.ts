@@ -5,6 +5,7 @@ export class FsError extends Error {
   }
 }
 
+export class EACCES extends FsError {}
 export class ENOENT extends FsError {}
 export class EEXIST extends FsError {}
 export class ENOTDIR extends FsError {}
@@ -16,6 +17,7 @@ export class EINVAL extends FsError {}
 export class EIO extends FsError {}
 
 const classes = [
+  EACCES,
   ENOENT,
   EEXIST,
   ENOTDIR,

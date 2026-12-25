@@ -11,6 +11,8 @@ const RECONCILE_INTERVAL_MS = 3 * 60 * 60 * 1000;
 
 type InodeRow = {
   idx: number;
+  uid: number;
+  gid: number;
   kind: "file" | "dir";
   size: number;
   permission: Permission;
@@ -42,12 +44,17 @@ export class DurableObjectSuperBlock implements SuperBlock {
     );
   }
 
-  async createInode<K extends Inode["kind"]>(
-    kind: K,
-    permission: Permission,
-  ): Promise<{ inode: Extract<Inode, { kind: K }>; readonly version: number }> {
+  async createInode<K extends Inode["kind"]>(init: {
+    kind: K;
+    permission: Permission;
+    uid: number;
+    gid: number;
+  }): Promise<{
+    inode: Extract<Inode, { kind: K }>;
+    readonly version: number;
+  }> {
     try {
-      const record = await this.state.allocate(kind, permission);
+      const record = await this.state.allocate(init);
       return {
         inode: this.materialize(record) as Extract<Inode, { kind: K }>,
         version: record.version,
@@ -82,6 +89,8 @@ export class DurableObjectSuperBlock implements SuperBlock {
         compare,
         exchange.map((inode) => ({
           idx: inode.index,
+          uid: inode.uid,
+          gid: inode.gid,
           kind: inode.kind,
           size: inode.size,
           permission: inode.permission,
@@ -112,6 +121,8 @@ export class DurableObjectSuperBlock implements SuperBlock {
     );
     const base = {
       index: record.idx,
+      uid: record.uid,
+      gid: record.gid,
       size: record.size,
       permission: record.permission,
       accessTime: record.accessTime,
@@ -245,6 +256,8 @@ export class DurableObjectSuperBlockState extends DurableObject {
       sql.exec(`
         CREATE TABLE IF NOT EXISTS inodes (
           idx INTEGER PRIMARY KEY AUTOINCREMENT,
+          uid INTEGER NOT NULL,
+          gid INTEGER NOT NULL,
           kind TEXT NOT NULL,
           size INTEGER NOT NULL,
           permission TEXT NOT NULL,
@@ -277,11 +290,13 @@ export class DurableObjectSuperBlockState extends DurableObject {
       ) {
         const now = Date.now();
         sql.exec(
-          `INSERT INTO inodes (idx, kind, size, permission, accessTime, modifiedTime, xattrs, namespace, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO inodes (idx, uid, gid, kind, size, permission, accessTime, modifiedTime, xattrs, namespace, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ROOT_INDEX,
+          0,
+          0,
           "dir",
           0,
-          "rwxr-xr-x",
+          "rwx--x--x",
           now,
           now,
           "{}",
@@ -320,10 +335,22 @@ export class DurableObjectSuperBlockState extends DurableObject {
     );
   }
 
-  allocate(kind: "file" | "dir", permission: Permission) {
+  allocate({
+    kind,
+    permission,
+    uid,
+    gid,
+  }: {
+    kind: "file" | "dir";
+    permission: Permission;
+    uid: number;
+    gid: number;
+  }) {
     const now = Date.now();
     this.ctx.storage.sql.exec(
-      `INSERT INTO inodes (kind, size, permission, accessTime, modifiedTime, xattrs, namespace, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO inodes (uid, gid, kind, size, permission, accessTime, modifiedTime, xattrs, namespace, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      uid,
+      gid,
       kind,
       0,
       permission,
@@ -517,7 +544,9 @@ export class DurableObjectSuperBlockState extends DurableObject {
       }
       for (const inode of exchange) {
         sql.exec(
-          `UPDATE inodes SET kind = ?, size = ?, permission = ?, accessTime = ?, modifiedTime = ?, xattrs = ?, namespace = ?, version = version + 1 WHERE idx = ?`,
+          `UPDATE inodes SET uid = ?, gid = ?, kind = ?, size = ?, permission = ?, accessTime = ?, modifiedTime = ?, xattrs = ?, namespace = ?, version = version + 1 WHERE idx = ?`,
+          inode.uid,
+          inode.gid,
           inode.kind,
           inode.size,
           inode.permission,

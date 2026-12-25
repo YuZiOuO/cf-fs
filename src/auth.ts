@@ -4,10 +4,11 @@ import { bearerAuth } from "hono/bearer-auth";
 import { some } from "hono/combine";
 import { HTTPException } from "hono/http-exception";
 import { createHash } from "node:crypto";
+import type { Cred } from "./fs";
 
 type AuthEnv = {
   Bindings: CloudflareBindings;
-  Variables: { user: string };
+  Variables: { user: string; cred: Cred };
 };
 
 export const auth = some(
@@ -16,6 +17,7 @@ export const auth = some(
       token: c.env.ROOT_TOKEN ? [c.env.ROOT_TOKEN] : [],
     })(c, async () => {
       c.set("user", "root");
+      c.set("cred", { uid: 0, gid: 0, groups: [] });
       await next();
     });
   },
@@ -29,6 +31,7 @@ export const auth = some(
         `CN=cf-fs-host-${createHash("sha256").update(new URL(c.req.url).hostname).digest("hex").slice(0, 24)}-client`
     ) {
       c.set("user", `mtls:${tls.certSerial}`);
+      c.set("cred", { uid: 0, gid: 0, groups: [] });
       return true;
     }
     return false;
@@ -41,6 +44,7 @@ export const auth = some(
     });
     await middleware(c, async () => {
       c.set("user", `basic:${c.env.USERNAME}`);
+      c.set("cred", { uid: 0, gid: 0, groups: [] });
       await next();
     });
   },

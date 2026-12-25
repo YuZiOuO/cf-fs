@@ -197,13 +197,12 @@ class VfsResource implements Resource {
     if (!Number.isSafeInteger(size) || size < 0)
       throw new BadRequestError("Content-Length is required for PUT");
     await this.fs.userOperations
-      .splice(
+      .pwrite(
         this.path,
         (this.adapter.requestBody ??
           Readable.toWeb(input)) as unknown as ReadableStream<Uint8Array>,
         size,
-        0,
-        constants.O_TRUNC,
+        { flags: constants.O_CREAT | constants.O_TRUNC, mode: "rw-------" },
       )
       .catch((err) => {
         if (err instanceof ENOENT || err instanceof ENOTDIR)
@@ -217,14 +216,14 @@ class VfsResource implements Resource {
 
   async create() {
     try {
-      if (this.collection) await this.fs.userOperations.mkdir(this.path);
+      if (this.collection)
+        await this.fs.userOperations.mkdir(this.path, "rwx------");
       else
-        await this.fs.userOperations.splice(
+        await this.fs.userOperations.pwrite(
           this.path,
           new Response().body as ReadableStream<Uint8Array>,
           0,
-          0,
-          constants.O_TRUNC,
+          { flags: constants.O_CREAT | constants.O_TRUNC, mode: "rw-------" },
         );
     } catch (err) {
       if (err instanceof ENOENT || err instanceof ENOTDIR)

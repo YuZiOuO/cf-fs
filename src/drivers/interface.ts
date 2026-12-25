@@ -5,6 +5,8 @@ export type Dentry = string;
 
 export type InodeBase = {
   index: InodeIndex;
+  uid: number;
+  gid: number;
   size: number;
   permission: Permission;
   accessTime: number;
@@ -44,10 +46,12 @@ export type Inode = FileInode | DirInode;
 
 export interface SuperBlock {
   readonly id: string;
-  createInode<K extends Inode["kind"]>(
-    kind: K,
-    permission: Permission,
-  ): Promise<{ inode: Extract<Inode, { kind: K }>; readonly version: number }>;
+  createInode<K extends Inode["kind"]>(init: {
+    kind: K;
+    permission: Permission;
+    uid: number;
+    gid: number;
+  }): Promise<{ inode: Extract<Inode, { kind: K }>; readonly version: number }>;
   getInode(i: InodeIndex): Promise<{ inode: Inode; readonly version: number }>;
   compareExchangeInode(change: {
     compare?: readonly (readonly [index: InodeIndex, version: number])[];

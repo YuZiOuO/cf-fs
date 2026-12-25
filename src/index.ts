@@ -6,14 +6,14 @@ import browser from "./apps/browser";
 import download from "./apps/download";
 import upload from "./apps/upload";
 import shell from "./apps/shell";
-import { createFileSystem, type IVirtualFileSystem } from "./fs";
+import { createFileSystem, type Cred, type IVirtualFileSystem } from "./fs";
 
 const app = new Hono<{
   Bindings: CloudflareBindings;
-  Variables: { fs: IVirtualFileSystem; user: string };
+  Variables: { fs: IVirtualFileSystem; user: string; cred: Cred };
 }>()
   .use("*", auth, (c, next) => {
-    c.set("fs", createFileSystem(c.env));
+    c.set("fs", createFileSystem(c.env, c.get("cred")));
     return next();
   })
   .use("/__cf_fs/shell/*", (c, next) => {

@@ -7,7 +7,7 @@ import {
 } from "node:path/posix";
 import { setTimeout as delay } from "node:timers/promises";
 import { ExponentialBackoff, handleType, retry } from "cockatiel";
-import { Permission } from "unix-permissions";
+import type { Permission } from "unix-permissions";
 import {
   ConflictError,
   createSuperBlock,
@@ -18,10 +18,12 @@ import {
   type SuperBlock,
 } from "../drivers";
 import type {
+  Cred,
   MountRecord,
   VirtualFileSystem as IVirtualFileSystem,
 } from "./interface";
 import {
+  EACCES,
   EBUSY,
   EEXIST,
   EINVAL,
@@ -36,6 +38,7 @@ import {
 import * as vPath from "../vPath";
 import { LOCK_TTL_MS, type LockManager } from "./lock";
 import type { MountManager } from "./mount";
+import { canAccess } from "./util";
 
 type CachedMount = MountRecord & { sb?: SuperBlock };
 
@@ -58,6 +61,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   constructor(
     lockManager: DurableObjectNamespace<LockManager>,
     mountManager: DurableObjectNamespace<MountManager>,
+    private readonly cred: Cred,
   ) {
     this.lockManager = lockManager.get(lockManager.idFromName("global"));
     this.mountManager = mountManager.get(mountManager.idFromName("global"));
@@ -85,6 +89,12 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       undefined,
     );
     if (!mount) throw new ENOENT(path);
+    // Longest-prefix routing skips ancestors in the parent filesystem.
+    if (mount.path !== "/") {
+      const parent = await this.matchMount(dirname(mount.path), records);
+      const { inode } = (await this.resolve(parent.sb, parent.path)).at(-1)!;
+      if (!canAccess(this.cred, inode, "execute")) throw new EACCES(mount.path);
+    }
     return {
       sb: (mount.sb ??= createSuperBlock(mount.config)),
       mountPath: mount.path,
@@ -97,6 +107,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     for (const name of path.split("/").filter(Boolean)) {
       const { inode } = snapshots.at(-1)!;
       if (inode.kind !== "dir") throw new ENOTDIR(name);
+      if (!canAccess(this.cred, inode, "execute")) throw new EACCES(path);
       const index = inode.namespaceOperations.lookup(name);
       if (index === null) throw new ENOENT(path);
       snapshots.push(await sb.getInode(index));
@@ -109,6 +120,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
     const snapshots = await this.resolve(sb, dirname(path));
     const { inode: parent } = snapshots.at(-1)!;
     if (parent.kind !== "dir") throw new ENOTDIR(path);
+    if (!canAccess(this.cred, parent, "execute")) throw new EACCES(path);
     return {
       parent,
       name: basename(path),
@@ -155,6 +167,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   }
 
   async mount(path: Dentry, config: MountConfig) {
+    if (this.cred.uid !== 0) throw new EACCES(path);
     const normalized = resolvePath("/", path);
     try {
       createSuperBlock(config);
@@ -211,6 +224,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   }
 
   async umount2(path: Dentry, flags: 2) {
+    if (this.cred.uid !== 0) throw new EACCES(path);
     if (flags !== 2)
       throw new EINVAL(`unsupported umount2 flags ${String(flags)}`);
     try {
@@ -222,6 +236,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   }
 
   async listMounts() {
+    if (this.cred.uid !== 0) throw new EACCES("Permission denied");
     return (await this.loadMounts()).map(({ path, config }) => ({
       path,
       config,
@@ -229,15 +244,20 @@ export class VirtualFileSystem implements IVirtualFileSystem {
   }
 
   userOperations = {
-    splice: async (
+    pwrite: async (
       path: Dentry,
       data: ReadableStream<Uint8Array>,
       size: number,
-      offset = 0,
-      flags = 0,
+      {
+        offset = 0,
+        flags = 0,
+        mode,
+      }: { offset?: number; flags?: number; mode?: Permission } = {},
     ) => {
-      if (flags & ~(constants.O_TRUNC | constants.O_DIRECT))
-        throw new EINVAL(`unsupported splice flags ${flags}`);
+      if (flags & ~(constants.O_CREAT | constants.O_TRUNC | constants.O_DIRECT))
+        throw new EINVAL(`unsupported pwrite flags ${flags}`);
+      const create = Boolean(flags & constants.O_CREAT);
+      if (create && !mode) throw new EINVAL("O_CREAT requires mode");
       const truncate = Boolean(flags & constants.O_TRUNC);
       const direct = Boolean(flags & constants.O_DIRECT) && !truncate;
       const { sb, path: relativePath } = await this.matchMount(path);
@@ -245,12 +265,27 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const { inode, lockToken } = await CASSpin(async () => {
         const entry = await this.resolveParent(sb, relativePath);
         const existing = entry.parent.namespaceOperations.lookup(entry.name);
+        if (existing === null) {
+          if (!create) throw new ENOENT(path);
+          if (!canAccess(this.cred, entry.parent, "write"))
+            throw new EACCES(path);
+        }
         const index =
-          existing ?? (await sb.createInode("file", "rw-r--r--")).inode.index;
+          existing ??
+          (
+            await sb.createInode({
+              kind: "file",
+              permission: mode!,
+              uid: this.cred.uid,
+              gid: this.cred.gid,
+            })
+          ).inode.index;
         const lockToken = direct ? undefined : await this.lock(sb.id, index);
         try {
           const { inode } = await sb.getInode(index);
           if (inode.kind !== "file") throw new EISDIR(path);
+          if (existing !== null && !canAccess(this.cred, inode, "write"))
+            throw new EACCES(path);
           if (existing === null) {
             const compare = entry.pathVersions.slice(
               entry.parent.namespaceOperations.list().size === 0 ? -2 : -1,
@@ -299,10 +334,11 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const { sb, path: relativePath } = await this.matchMount(path);
       const { inode } = (await this.resolve(sb, relativePath)).at(-1)!;
       if (inode.kind !== "file") throw new EISDIR(path);
+      if (!canAccess(this.cred, inode, "read")) throw new EACCES(path);
       return inode.fileOperations.read(offset, length);
     },
 
-    mkdir: async (path: Dentry) => {
+    mkdir: async (path: Dentry, mode: Permission) => {
       const normalized = resolvePath("/", path);
       const mounts = await this.loadMounts();
       if (mounts.some((m) => m.path === normalized)) throw new EEXIST(path);
@@ -312,9 +348,16 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       );
       await CASSpin(async () => {
         const entry = await this.resolveParent(sb, relativePath);
+        if (!canAccess(this.cred, entry.parent, "write"))
+          throw new EACCES(path);
         if (entry.parent.namespaceOperations.lookup(entry.name) !== null)
           throw new EEXIST(path);
-        const { inode } = await sb.createInode("dir", "rwxr-xr-x");
+        const { inode } = await sb.createInode({
+          kind: "dir",
+          permission: mode,
+          uid: this.cred.uid,
+          gid: this.cred.gid,
+        });
         const compare = entry.pathVersions.slice(
           entry.parent.namespaceOperations.list().size === 0 ? -2 : -1,
         );
@@ -336,6 +379,8 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       );
       await CASSpin(async () => {
         const entry = await this.resolveParent(sb, relativePath);
+        if (!canAccess(this.cred, entry.parent, "write"))
+          throw new EACCES(path);
         const index = entry.parent.namespaceOperations.lookup(entry.name);
         if (index === null) throw new ENOENT(path);
         const { inode, version } = await sb.getInode(index);
@@ -369,6 +414,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const { sb } = source;
       await CASSpin(async () => {
         const src = await this.resolveParent(sb, source.path);
+        if (!canAccess(this.cred, src.parent, "write")) throw new EACCES(from);
         const index = src.parent.namespaceOperations.lookup(src.name);
         if (index === null) throw new ENOENT(from);
 
@@ -376,6 +422,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
           source.path === target.path
             ? src
             : await this.resolveParent(sb, target.path);
+        if (!canAccess(this.cred, dst.parent, "write")) throw new EACCES(to);
         const sameDir = src.parent.index === dst.parent.index;
         const parent = sameDir ? src.parent : dst.parent;
         const existing = parent.namespaceOperations.lookup(dst.name);
@@ -429,6 +476,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       );
       const { inode } = (await this.resolve(sb, relativePath)).at(-1)!;
       if (inode.kind !== "dir") throw new ENOTDIR(path);
+      if (!canAccess(this.cred, inode, "read")) throw new EACCES(path);
       return [
         ...new Set([
           ...inode.namespaceOperations.list().keys(),
@@ -444,6 +492,8 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       const { inode } = (await this.resolve(sb, relativePath)).at(-1)!;
       return {
         kind: inode.kind,
+        uid: inode.uid,
+        gid: inode.gid,
         size: inode.size,
         permission: inode.permission,
         modifiedTime: inode.modifiedTime,
@@ -456,6 +506,8 @@ export class VirtualFileSystem implements IVirtualFileSystem {
         const { inode, version } = (await this.resolve(sb, relativePath)).at(
           -1,
         )!;
+        if (this.cred.uid !== 0 && this.cred.uid !== inode.uid)
+          throw new EACCES(path);
         inode.permission = mode;
         inode.modifiedTime = Date.now();
         await sb.compareExchangeInode({
@@ -465,11 +517,35 @@ export class VirtualFileSystem implements IVirtualFileSystem {
       });
     },
 
+    chown: async (path: Dentry, uid: number, gid: number) => {
+      const { sb, path: relativePath } = await this.matchMount(path);
+      await CASSpin(async () => {
+        const { inode, version } = (await this.resolve(sb, relativePath)).at(
+          -1,
+        )!;
+        if (
+          this.cred.uid !== 0 &&
+          (uid !== -1 ||
+            this.cred.uid !== inode.uid ||
+            (gid !== -1 &&
+              gid !== this.cred.gid &&
+              !this.cred.groups?.includes(gid)))
+        )
+          throw new EACCES(path);
+        if (uid !== -1) inode.uid = uid;
+        if (gid !== -1) inode.gid = gid;
+        await sb.compareExchangeInode({
+          compare: [[inode.index, version]],
+          exchange: [inode],
+        });
+      });
+    },
+
     getXAttr: async (path: Dentry, key: string) => {
       const { sb, path: relativePath } = await this.matchMount(path);
-      return (await this.resolve(sb, relativePath))
-        .at(-1)!
-        .inode.inodeOperations.getXAttr(key);
+      const { inode } = (await this.resolve(sb, relativePath)).at(-1)!;
+      if (!canAccess(this.cred, inode, "read")) throw new EACCES(path);
+      return inode.inodeOperations.getXAttr(key);
     },
 
     setXAttr: async (path: Dentry, key: string, value: string) => {
@@ -478,6 +554,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
         const { inode, version } = (await this.resolve(sb, relativePath)).at(
           -1,
         )!;
+        if (!canAccess(this.cred, inode, "write")) throw new EACCES(path);
         inode.inodeOperations.setXAttr(key, value);
         await sb.compareExchangeInode({
           compare: [[inode.index, version]],
@@ -488,19 +565,16 @@ export class VirtualFileSystem implements IVirtualFileSystem {
 
     listXAttrs: async (path: Dentry) => {
       const { sb, path: relativePath } = await this.matchMount(path);
-      return Object.fromEntries(
-        (await this.resolve(sb, relativePath))
-          .at(-1)!
-          .inode.inodeOperations.listXAttr(),
-      );
+      const { inode } = (await this.resolve(sb, relativePath)).at(-1)!;
+      if (!canAccess(this.cred, inode, "read")) throw new EACCES(path);
+      return Object.fromEntries(inode.inodeOperations.listXAttr());
     },
 
     flock: async (path: Dentry) => {
       const { sb, path: relativePath } = await this.matchMount(path);
-      return this.lock(
-        sb.id,
-        (await this.resolve(sb, relativePath)).at(-1)!.inode.index,
-      );
+      const { inode } = (await this.resolve(sb, relativePath)).at(-1)!;
+      if (!canAccess(this.cred, inode, "write")) throw new EACCES(path);
+      return this.lock(sb.id, inode.index);
     },
 
     funlock: (lockToken: string) => this.unlock(lockToken),

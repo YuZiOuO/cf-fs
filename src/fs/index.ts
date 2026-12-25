@@ -2,13 +2,14 @@ export { VirtualFileSystem } from "./vfs";
 export { LockManager } from "./lock";
 export { MountManager } from "./mount";
 import { VirtualFileSystem } from "./vfs";
+import type { Cred } from "./interface";
 
-export function createFileSystem(env: CloudflareBindings) {
-  return new VirtualFileSystem(env.LockManager, env.MountManager);
+export function createFileSystem(env: CloudflareBindings, cred: Cred) {
+  return new VirtualFileSystem(env.LockManager, env.MountManager, cred);
 }
 
-// 契约类型（VFS 侧公开 API 的类型标注）
 export type {
+  Cred,
   Stat,
   MountRecord,
   VirtualFileSystem as IVirtualFileSystem,
@@ -16,6 +17,7 @@ export type {
 
 export {
   FsError,
+  EACCES,
   ENOENT,
   EEXIST,
   ENOTDIR,
