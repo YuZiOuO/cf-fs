@@ -28,6 +28,7 @@ function createTokenAuth(): MiddlewareHandler<AuthEnv> {
   });
 
   const verifyToken = async (token: string, c: Context<AuthEnv>) => {
+    if (!token) return false;
     try {
       const { uid, gid, groups } = (await verify(
         token,
@@ -48,6 +49,10 @@ function createTokenAuth(): MiddlewareHandler<AuthEnv> {
 
   return some(
     bearerAuth<AuthEnv>({ verifyToken }),
+    basicAuth({
+      verifyUser: (_username, password, c: Context<AuthEnv>) =>
+        verifyToken(password, c),
+    }),
     async (c: Context<AuthEnv, string>, next) => {
       const token = c.req.query("token");
       if (!token || !(await verifyToken(token, c)))
@@ -97,8 +102,8 @@ function createAnonymousAuth(): MiddlewareHandler<AuthEnv> {
 }
 
 export const auth = some(
+  createBasicAuth(),
   createTokenAuth(),
   createMtlsAuth(),
-  createBasicAuth(),
   createAnonymousAuth(),
 );
