@@ -133,6 +133,7 @@ export class DurableObjectSuperBlock implements SuperBlock {
           xattrs.set(key, value);
           return replaced;
         },
+        deleteXAttr: (key: string) => xattrs.delete(key),
         listXAttr: () => new Map(xattrs),
       },
     };
@@ -265,7 +266,7 @@ export class DurableObjectSuperBlockState extends DurableObject {
           0,
           "dir",
           0,
-          "rwx--x--x",
+          "rwxr-xr-x",
           now,
           now,
           "{}",
