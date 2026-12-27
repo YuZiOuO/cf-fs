@@ -460,7 +460,7 @@ program
             });
           if (!(err instanceof ORPCError))
             throw new ORPCError("INTERNAL_SERVER_ERROR", {
-              message: err instanceof Error ? err.message : String(err),
+              message: Error.isError(err) ? err.message : String(err),
               cause: err,
             });
         }),

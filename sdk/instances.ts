@@ -111,7 +111,11 @@ export const instances = {
           placement:
             workerConfig.placement as ScriptUpdateParams.Metadata["placement"],
           main_module: "index.js",
-          tags: [marker, `${tagPrefix}${tag}`, `${versionPrefix}${pkg.version}`],
+          tags: [
+            marker,
+            `${tagPrefix}${tag}`,
+            `${versionPrefix}${pkg.version}`,
+          ],
           bindings: [
             ...existingR2Bindings,
             {

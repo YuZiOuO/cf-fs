@@ -80,10 +80,9 @@ export const procedure = os
     } catch (err) {
       if (err instanceof Cloudflare.APIError)
         throw errors.CLOUDFLARE_API_ERROR({
-          message:
-            err.cause instanceof Error
-              ? `${err.message} (${err.cause.message})`
-              : err.message,
+          message: Error.isError(err.cause)
+            ? `${err.message} (${err.cause.message})`
+            : err.message,
           cause: err,
         });
       throw err;

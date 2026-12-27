@@ -15,7 +15,7 @@ import type { ObjectStore } from "./interface";
 
 const isNotFound = (err: unknown) =>
   (err instanceof S3ServiceException && err.$metadata.httpStatusCode === 404) ||
-  (err instanceof Error && ["NoSuchKey", "NotFound"].includes(err.name));
+  (Error.isError(err) && ["NoSuchKey", "NotFound"].includes(err.name));
 
 export interface S3Config {
   type: "s3";

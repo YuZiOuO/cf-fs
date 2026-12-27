@@ -1,4 +1,4 @@
-import { os } from "@orpc/server";
+import { onError, os } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
@@ -114,5 +114,9 @@ export default new Hono<{
       context: { fs: c.get("fs"), cred: c.get("cred") },
     });
     return matched ? response : c.notFound();
-  })(new RPCHandler(router)),
+  })(
+    new RPCHandler(router, {
+      interceptors: [onError((error) => console.error(error))],
+    }),
+  ),
 );

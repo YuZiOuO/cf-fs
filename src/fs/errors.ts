@@ -34,7 +34,7 @@ const classes = [
  * 按 name 重建为本地类实例，使 instanceof 恢复可用。
  */
 export function rethrow(err: unknown): never {
-  if (err instanceof Error) {
+  if (Error.isError(err)) {
     for (const cls of classes) {
       if (err.name === cls.name) throw new cls(err.message);
     }

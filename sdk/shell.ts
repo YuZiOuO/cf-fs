@@ -3,6 +3,7 @@ import { RPCLink } from "@orpc/client/fetch";
 import {
   EventPublisher,
   eventIterator,
+  onError,
   ORPCError,
   type RouterClient,
 } from "@orpc/server";
@@ -34,15 +35,17 @@ async function shellCall(ctx: Context, instanceTag: string) {
     new RPCLink({
       url: `${baseUrl}/__cf_fs/shell`,
       headers: () => ({ Authorization: `Bearer ${token}` }),
-      fetch: (req, init) =>
-        fetch(req, init).catch((cause) => {
+      interceptors: [
+        onError((cause) => {
+          if (cause instanceof ORPCError && cause.code in shellErrors) return;
           throw new ORPCError("UPSTREAM_FAILED", {
             status: 502,
             defined: true,
-            message: `Worker request failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+            message: Error.isError(cause) ? cause.message : String(cause),
             cause,
           });
         }),
+      ],
     }),
   );
 }
@@ -321,7 +324,10 @@ export const shell = {
       const res = await uploads.session
         .$post({ json: { path: pathname, ends } })
         .catch((cause) => {
-          throw errors.UPSTREAM_FAILED({ message: String(cause), cause });
+          throw errors.UPSTREAM_FAILED({
+            message: Error.isError(cause) ? cause.message : String(cause),
+            cause,
+          });
         });
       if (!res.ok)
         throw errors.UPSTREAM_FAILED({
@@ -457,7 +463,7 @@ export const shell = {
       ]);
       const fail = (cause: unknown): never => {
         throw errors.UPSTREAM_FAILED({
-          message: `Download "${input.path}" failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+          message: `Download "${input.path}" failed: ${Error.isError(cause) ? cause.message : String(cause)}`,
           cause,
         });
       };
