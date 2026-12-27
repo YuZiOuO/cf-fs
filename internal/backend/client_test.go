@@ -506,6 +506,21 @@ func TestFilesTransfersAndSnapshotIsolation(t *testing.T) {
 	if len(b.Transfers()) != 0 {
 		t.Fatal("completed transfer remains")
 	}
+	g1 := b.AddTransfer("photos/a.jpg", "upload", "grp-1")
+	g2 := b.AddTransfer("photos/sub/b.jpg", "upload", "grp-1")
+	b.SetTransfer(g1, "complete", 1, 1)
+	b.ClearTransfers()
+	if len(b.Transfers()) != 2 {
+		t.Fatalf("active group should not be partially cleared, got %d", len(b.Transfers()))
+	}
+	b.CancelTransfer(g2)
+	if b.TransferStatus(g2) != "cancelled" {
+		t.Fatalf("expected g2 cancelled, got %q", b.TransferStatus(g2))
+	}
+	b.ClearTransfers()
+	if len(b.Transfers()) != 0 {
+		t.Fatalf("finished group should clear, got %d", len(b.Transfers()))
+	}
 	instances := b.Instances()
 	instances[0].Mounts = nil
 	files = nil

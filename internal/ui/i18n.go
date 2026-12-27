@@ -125,6 +125,7 @@ var zhMessages = map[string]string{
 	"Upload files":   "上传文件",
 	"Upload folders": "上传文件夹",
 	"Save file":      "保存文件",
+	"Save to folder": "选择保存目录",
 
 	// Transfers
 	"Transfers":            "传输列表",

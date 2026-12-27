@@ -2,7 +2,9 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -100,7 +102,7 @@ func (a *App) files() {
 							files := make([]backend.File, 0, len(sel))
 							allFiles := a.snap().Files
 							for _, id := range sel {
-								if i := slices.IndexFunc(allFiles, func(f backend.File) bool { return f.ID == id }); i >= 0 && !allFiles[i].Dir {
+								if i := slices.IndexFunc(allFiles, func(f backend.File) bool { return f.ID == id }); i >= 0 {
 									files = append(files, allFiles[i])
 								}
 							}
@@ -245,9 +247,7 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 				return hovered.Get() || renameOpen.Get() || a.busy["delete:"+id] || a.done["copy:"+id]
 			}, func() {
 				native.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-					if !f.Peek().Dir {
-						icon(iconDownload, a.t("Download"), func() { a.download(f.Peek()) }).Style(s.Width(22), s.Height(22))
-					}
+					icon(iconDownload, a.t("Download"), func() { a.download(f.Peek()) }).Style(s.Width(22), s.Height(22))
 					icon(iconLink, a.t("Share"), func() { a.target = f.Peek().ID; a.show("shareone") }).Style(s.Width(22), s.Height(22))
 					renameBtn := icon(iconPencil, a.t("Rename"), func() { renameOpen.Set(!renameOpen.Peek()) }).Style(s.Width(22), s.Height(22))
 					a.inputPopover(renameBtn, renameOpen, "rename:"+f.Peek().ID, path.Base(f.Peek().Path), native.Placement{Side: native.SideBottom, Align: s.End}, func(name string) error {
@@ -358,22 +358,24 @@ func (a *App) inputPopover(anchor native.Element, open *native.Signal[bool], key
 		})
 	}, place)
 }
-func (a *App) enqueueUpload(instID, remotePath, localPath, name string) {
-	id := a.client.AddTransfer(name, "upload")
+func (a *App) enqueueTransfer(name, direction, group string, run func(id string, progress func()) error, onDone func()) {
+	id := a.client.AddTransfer(name, direction, group)
 	a.client.SetTransfer(id, "queued", 0, 0)
 	mygo.RunOnMain(func() { a.pop.Set(true); a.refresh() })
 	go func() {
-		err := a.client.UploadFile(id, instID, remotePath, localPath, func() {
-			mygo.RunOnMain(a.refresh)
+		last := time.Time{}
+		err := run(id, func() {
+			if time.Since(last) > 100*time.Millisecond {
+				last = time.Now()
+				mygo.RunOnMain(a.refresh)
+			}
 		})
 		mygo.RunOnMain(func() {
 			status := a.client.TransferStatus(id)
 			if err != nil && status == "error" {
 				a.handleRemoteError(err)
-			} else if status == "complete" {
-				if cur := a.snap(); cur.SelectedInstance == instID && cur.Path == path.Dir(remotePath) {
-					a.loadSelected()
-				}
+			} else if status == "complete" && onDone != nil {
+				onDone()
 			}
 			a.refresh()
 		})
@@ -390,7 +392,14 @@ func (a *App) upload() {
 		}
 		for _, local := range paths {
 			name := filepath.Base(local)
-			a.enqueueUpload(d.SelectedInstance, path.Join(d.Path, name), local, name)
+			remote := path.Join(d.Path, name)
+			a.enqueueTransfer(name, "upload", "", func(id string, progress func()) error {
+				return a.client.UploadFile(id, d.SelectedInstance, remote, local, progress)
+			}, func() {
+				if cur := a.snap(); cur.SelectedInstance == d.SelectedInstance && cur.Path == d.Path {
+					a.loadSelected()
+				}
+			})
 		}
 	}()
 }
@@ -403,10 +412,11 @@ func (a *App) uploadFolders() {
 			mygo.RunOnMain(func() { a.handleRemoteError(err) })
 			return
 		}
-		type item struct{ local, remote, name string }
+		type item struct{ local, remote, name, group string }
 		var files []item
-		for _, root := range roots {
+		for idx, root := range roots {
 			base := filepath.Base(root)
+			group := fmt.Sprintf("ul-%d-%d", time.Now().UnixNano(), idx)
 			err := filepath.WalkDir(root, func(p string, entry fs.DirEntry, walkErr error) error {
 				if walkErr != nil {
 					return walkErr
@@ -415,10 +425,11 @@ func (a *App) uploadFolders() {
 				if err != nil {
 					return err
 				}
-				remote := path.Join(d.Path, base)
+				name := base
 				if rel != "." {
-					remote = path.Join(remote, filepath.ToSlash(rel))
+					name = path.Join(base, filepath.ToSlash(rel))
 				}
+				remote := path.Join(d.Path, name)
 				if entry.IsDir() {
 					if err := a.client.NewFolder(d.SelectedInstance, path.Dir(remote), path.Base(remote)); err != nil {
 						var apiErr *backend.APIError
@@ -428,7 +439,7 @@ func (a *App) uploadFolders() {
 					}
 					return nil
 				}
-				files = append(files, item{local: p, remote: remote, name: entry.Name()})
+				files = append(files, item{local: p, remote: remote, name: name, group: group})
 				return nil
 			})
 			if err != nil {
@@ -438,41 +449,85 @@ func (a *App) uploadFolders() {
 		}
 		mygo.RunOnMain(a.loadSelected)
 		for _, f := range files {
-			a.enqueueUpload(d.SelectedInstance, f.remote, f.local, f.name)
+			a.enqueueTransfer(f.name, "upload", f.group, func(id string, progress func()) error {
+				return a.client.UploadFile(id, d.SelectedInstance, f.remote, f.local, progress)
+			}, func() {
+				if cur := a.snap(); cur.SelectedInstance == d.SelectedInstance && cur.Path == path.Dir(f.remote) {
+					a.loadSelected()
+				}
+			})
 		}
 	}()
 }
 
 func (a *App) download(files ...backend.File) {
+	queueFile := func(file backend.File, local, name, group string) {
+		a.enqueueTransfer(name, "download", group, func(id string, progress func()) error {
+			return a.client.DownloadFile(id, file.InstanceID, file.Path, local, file.Size, progress)
+		}, nil)
+	}
+	hasDir := slices.ContainsFunc(files, func(f backend.File) bool { return f.Dir })
 	go func() {
-		for _, file := range files {
-			local, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: a.t("Save file"), DefaultPath: path.Base(file.Path)})
-			if err != nil {
+		if !hasDir {
+			for _, file := range files {
+				local, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: a.t("Save file"), DefaultPath: path.Base(file.Path)})
+				if err != nil {
+					mygo.RunOnMain(func() { a.handleRemoteError(err) })
+					return
+				}
+				if local != "" {
+					queueFile(file, local, path.Base(file.Path), "")
+				}
+			}
+			return
+		}
+		roots, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: a.t("Save to folder"), Directory: true})
+		if err != nil {
+			mygo.RunOnMain(func() { a.handleRemoteError(err) })
+			return
+		}
+		if len(roots) == 0 || roots[0] == "" {
+			return
+		}
+		destRoot := roots[0]
+		for idx, file := range files {
+			base := path.Base(file.Path)
+			if !file.Dir {
+				queueFile(file, filepath.Join(destRoot, base), base, "")
+				continue
+			}
+			group := fmt.Sprintf("dl-%d-%d", time.Now().UnixNano(), idx)
+			localRoot := filepath.Join(destRoot, base)
+			if err := os.MkdirAll(localRoot, 0o755); err != nil {
 				mygo.RunOnMain(func() { a.handleRemoteError(err) })
 				return
 			}
-			if local == "" {
-				continue
+			var walk func(remoteDir, relPrefix string) error
+			walk = func(remoteDir, relPrefix string) error {
+				entries, err := a.client.ListDir(file.InstanceID, remoteDir)
+				if err != nil {
+					return err
+				}
+				for _, entry := range entries {
+					rel := path.Join(relPrefix, path.Base(entry.Path))
+					local := filepath.Join(localRoot, filepath.FromSlash(rel))
+					if entry.Dir {
+						if err := os.MkdirAll(local, 0o755); err != nil {
+							return err
+						}
+						if err := walk(entry.Path, rel); err != nil {
+							return err
+						}
+						continue
+					}
+					queueFile(entry, local, path.Join(base, rel), group)
+				}
+				return nil
 			}
-			id := a.client.AddTransfer(path.Base(file.Path), "download")
-			a.client.SetTransfer(id, "queued", 0, 0)
-			mygo.RunOnMain(func() { a.pop.Set(true); a.refresh() })
-			go func(file backend.File, local, id string) {
-				last := time.Time{}
-				err := a.client.DownloadFile(id, file.InstanceID, file.Path, local, file.Size, func() {
-					if time.Since(last) > 100*time.Millisecond {
-						last = time.Now()
-						mygo.RunOnMain(a.refresh)
-					}
-				})
-				mygo.RunOnMain(func() {
-					status := a.client.TransferStatus(id)
-					if err != nil && status == "error" {
-						a.handleRemoteError(err)
-					}
-					a.refresh()
-				})
-			}(file, local, id)
+			if err := walk(file.Path, ""); err != nil {
+				mygo.RunOnMain(func() { a.handleRemoteError(err) })
+				return
+			}
 		}
 	}()
 }

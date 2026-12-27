@@ -44,9 +44,9 @@ type Share struct {
 }
 
 type Transfer struct {
-	ID, Name, Direction, Status, Speed string
-	Progress                           int
-	Indeterminate, CanPause            bool
+	ID, Name, Direction, Status, Speed, Group string
+	Progress                                  int
+	Indeterminate, CanPause                   bool
 }
 
 var ErrUnauthorized = errors.New("unauthorized")

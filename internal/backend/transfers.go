@@ -48,8 +48,16 @@ func (b *Client) TransferStatus(id string) string {
 	return ""
 }
 
-func (b *Client) AddTransfer(name, direction string) string {
+func transferBusy(status string) bool {
+	return status == "active" || status == "paused" || status == "queued"
+}
+
+func (b *Client) AddTransfer(name, direction string, group ...string) string {
 	c, cancel := context.WithCancel(context.Background())
+	grp := ""
+	if len(group) > 0 {
+		grp = group[0]
+	}
 	b.mu.Lock()
 	b.transferSeq++
 	id := fmt.Sprintf("tx-%d", b.transferSeq)
@@ -59,7 +67,7 @@ func (b *Client) AddTransfer(name, direction string) string {
 	}
 	b.transferTasks[id] = &transferTask{ctx: c, cancel: cancel, speed: ewma.NewMovingAverage()}
 	b.transferIndex[id] = len(b.transfers)
-	b.transfers = append(b.transfers, Transfer{ID: id, Name: name, Direction: direction, Status: "active", Indeterminate: direction == "upload"})
+	b.transfers = append(b.transfers, Transfer{ID: id, Name: name, Direction: direction, Group: grp, Status: "active", Indeterminate: direction == "upload"})
 	b.mu.Unlock()
 	return id
 }
@@ -115,7 +123,7 @@ func (b *Client) CancelTransfer(id string) {
 	b.mu.Lock()
 	var partPath string
 	for i := range b.transfers {
-		if b.transfers[i].ID == id && (b.transfers[i].Status == "active" || b.transfers[i].Status == "paused" || b.transfers[i].Status == "queued") {
+		if b.transfers[i].ID == id && transferBusy(b.transfers[i].Status) {
 			b.transfers[i].Status = "cancelled"
 			b.transfers[i].CanPause = false
 			b.transfers[i].Indeterminate = false
@@ -133,7 +141,16 @@ func (b *Client) CancelTransfer(id string) {
 func (b *Client) ClearTransfers() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	busyGroups := map[string]bool{}
+	for _, v := range b.transfers {
+		if v.Group != "" && transferBusy(v.Status) {
+			busyGroups[v.Group] = true
+		}
+	}
 	b.transfers = slices.DeleteFunc(b.transfers, func(v Transfer) bool {
+		if v.Group != "" && busyGroups[v.Group] {
+			return false
+		}
 		if v.Status == "complete" || v.Status == "cancelled" || v.Status == "error" {
 			delete(b.transferTasks, v.ID)
 			return true
