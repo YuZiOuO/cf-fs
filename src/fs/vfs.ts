@@ -273,7 +273,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
               kind: "file",
               permission: mode!,
               uid: this.cred.uid,
-              gid: this.cred.gid,
+              gid: entry.parent.gid,
             })
           ).inode.index;
         const lockToken = direct ? undefined : await this.lock(sb.id, index);
@@ -352,7 +352,7 @@ export class VirtualFileSystem implements IVirtualFileSystem {
           kind: "dir",
           permission: mode,
           uid: this.cred.uid,
-          gid: this.cred.gid,
+          gid: entry.parent.gid,
         });
         const compare = entry.pathVersions.slice(
           entry.parent.namespaceOperations.list().size === 0 ? -2 : -1,
@@ -552,6 +552,21 @@ export class VirtualFileSystem implements IVirtualFileSystem {
         )!;
         if (!canAccess(this.cred, inode, "write")) throw new EACCES(path);
         inode.inodeOperations.setXAttr(key, value);
+        await sb.compareExchangeInode({
+          compare: [[inode.index, version]],
+          exchange: [inode],
+        });
+      });
+    },
+
+    deleteXAttr: async (path: Dentry, key: string) => {
+      const { sb, path: relativePath } = await this.matchMount(path);
+      await CASSpin(async () => {
+        const { inode, version } = (await this.resolve(sb, relativePath)).at(
+          -1,
+        )!;
+        if (!canAccess(this.cred, inode, "write")) throw new EACCES(path);
+        if (!inode.inodeOperations.deleteXAttr(key)) return;
         await sb.compareExchangeInode({
           compare: [[inode.index, version]],
           exchange: [inode],

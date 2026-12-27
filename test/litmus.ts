@@ -15,7 +15,7 @@ const server = await createServer({ server: { host: "127.0.0.1", port: 0 } });
 try {
   await server.listen();
   const url = server.resolvedUrls!.local[0];
-  const res = await fetch(`${url}__cf_fs/shell/mount`, {
+  const res = await fetch(`${url}__cf_fs/bash/mount`, {
     method: "POST",
     headers: {
       Authorization: `Basic ${btoa("test:test")}`,
