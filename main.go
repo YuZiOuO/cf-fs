@@ -18,7 +18,9 @@ func main() {
 		log.Fatal(fmt.Errorf("start cf-fs sidecar: %w", err))
 	}
 	defer manager.Close()
-	app := ui.New(backend.New(manager.Client))
+	client := backend.New(manager.Client)
+	client.Version = manager.Version
+	app := ui.New(client)
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{Title: "cf-fs", Width: 980, Height: 640, MinWidth: 760, MinHeight: 520, TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 38, Content: native.View(app.View)})
 	})

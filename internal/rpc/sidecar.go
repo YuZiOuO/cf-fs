@@ -22,6 +22,7 @@ import (
 
 type Sidecar struct {
 	URL, Token string
+	Version    string
 	HTTPClient *http.Client
 	Client     *ClientWithResponses
 	cmd        *exec.Cmd
@@ -117,8 +118,9 @@ func Start() (*Sidecar, error) {
 	select {
 	case b := <-line:
 		var hello struct {
-			URL   string `json:"url"`
-			Token string `json:"token"`
+			URL     string `json:"url"`
+			Token   string `json:"token"`
+			Version string `json:"version"`
 		}
 		if err := json.Unmarshal(b, &hello); err != nil {
 			_ = m.Close()
@@ -128,7 +130,7 @@ func Start() (*Sidecar, error) {
 			_ = m.Close()
 			return nil, errors.New("sidecar handshake missing URL or token")
 		}
-		m.URL, m.Token = strings.TrimRight(hello.URL, "/"), hello.Token
+		m.URL, m.Token, m.Version = strings.TrimRight(hello.URL, "/"), hello.Token, hello.Version
 		log.Printf("[sidecar] ready %s", m.URL)
 	case err := <-readErr:
 		_ = m.Close()

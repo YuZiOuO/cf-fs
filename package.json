@@ -1,7 +1,7 @@
 {
   "private": true,
   "dependencies": {
-    "cf-fs": "^2.9.1"
+    "cf-fs": "^3.1.0"
   },
   "scripts": {
     "prepare": "bun build --compile --minify node_modules/cf-fs/scripts/main.ts --outfile internal/rpc/bin/cf-fs-rpc",

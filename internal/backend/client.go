@@ -17,6 +17,7 @@ import (
 )
 
 type Client struct {
+	Version         string
 	rpcClient       *rpc.ClientWithResponses
 	mu              sync.RWMutex
 	instances       []Instance
@@ -180,7 +181,7 @@ func (b *Client) InstancesList() ([]Instance, error) {
 	old := b.instances
 	instances := make([]Instance, 0, len(*r.JSON200))
 	for _, item := range *r.JSON200 {
-		inst := Instance{ID: item.Tag, Tag: item.Tag, URL: item.Url, WorkerID: item.Worker, Status: "ready", Color: "teal"}
+		inst := Instance{ID: item.Tag, Tag: item.Tag, URL: item.Url, WorkerID: item.Worker, Version: item.Version, Status: "ready", Color: "teal"}
 		for _, previous := range old {
 			if previous.Tag == item.Tag {
 				inst.Username, inst.Password, inst.Mounts = previous.Username, previous.Password, previous.Mounts
@@ -242,10 +243,10 @@ func (b *Client) Deploy(tag, user, password string) (Instance, error) {
 			inst.Password = password
 		}
 		if r.JSON200 != nil {
-			inst.URL, inst.WorkerID = r.JSON200.Url, r.JSON200.Worker
+			inst.URL, inst.WorkerID, inst.Version = r.JSON200.Url, r.JSON200.Worker, r.JSON200.Version
 		}
 	} else {
-		inst = Instance{ID: r.JSON200.Tag, Tag: r.JSON200.Tag, URL: r.JSON200.Url, WorkerID: r.JSON200.Worker, Username: user, Password: password, Status: "ready", Color: "teal"}
+		inst = Instance{ID: r.JSON200.Tag, Tag: r.JSON200.Tag, URL: r.JSON200.Url, WorkerID: r.JSON200.Worker, Version: r.JSON200.Version, Username: user, Password: password, Status: "ready", Color: "teal"}
 		for _, host := range r.JSON200.CustomDomains {
 			inst.Domains = append(inst.Domains, Domain{Hostname: host})
 		}

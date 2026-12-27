@@ -22,6 +22,10 @@ func TestEmbeddedSidecarHandshakeAndExit(t *testing.T) {
 		_ = m.Close()
 		t.Fatalf("auth status: %d %s", r.StatusCode(), r.Body)
 	}
+	if m.Version == "" {
+		_ = m.Close()
+		t.Fatal("sidecar handshake did not include version")
+	}
 	if err := m.Close(); err != nil {
 		t.Fatalf("sidecar exit: %v", err)
 	}

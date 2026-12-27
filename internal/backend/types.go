@@ -13,9 +13,9 @@ type Account struct {
 }
 
 type Instance struct {
-	ID, Tag, URL, Username, Password, Status, Color, WorkerID string
-	Mounts                                                    []Mount
-	Domains                                                   []Domain
+	ID, Tag, URL, Username, Password, Status, Color, WorkerID, Version string
+	Mounts                                                             []Mount
+	Domains                                                            []Domain
 }
 
 type Mount struct {
@@ -38,6 +38,11 @@ type File struct {
 	Modified             time.Time
 }
 
+type Share struct {
+	Paths []string
+	Exp   time.Time
+}
+
 type Transfer struct {
 	ID, Name, Direction, Status, Speed string
 	Progress                           int
@@ -56,6 +61,7 @@ type APIError struct {
 
 var fsErrorLabels = map[string]string{
 	"ENOENT":    "Not found",
+	"EACCES":    "Permission denied",
 	"EEXIST":    "Already exists",
 	"ENOTDIR":   "Not a directory",
 	"EISDIR":    "Is a directory",

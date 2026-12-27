@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path"
 	"slices"
 	"sort"
@@ -26,6 +27,87 @@ func testBackend(t *testing.T, handler http.HandlerFunc) *Client {
 		t.Fatal(err)
 	}
 	return New(client)
+}
+
+func TestShareAndEACCES(t *testing.T) {
+	if got := (&Client{}).checkResponse(http.StatusForbidden, []byte(`{"defined":true,"code":"EACCES","message":""}`)).Error(); got != "Permission denied" {
+		t.Fatalf("EACCES: got %q", got)
+	}
+
+	var createBody rpc.ShellShareCreateJSONRequestBody
+	b := testBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/shell/share/create":
+			_ = json.NewDecoder(r.Body).Decode(&createBody)
+			_, _ = w.Write([]byte(`{"token":"signed+tok","exp":2000000000}`))
+		case "/shell/share/list":
+			_, _ = w.Write([]byte(`[{"paths":["/a/note.txt","/dir/sub"],"exp":2000000000}]`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	inst := Instance{ID: "demo", URL: "https://files.example.test/root/"}
+	fileTarget := File{ID: "/a/note.txt", Path: "/a/note.txt"}
+	dirTarget := File{ID: "/dir/sub", Path: "/dir/sub", Dir: true}
+
+	link, err := b.Share(inst, []File{fileTarget}, 3600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if createBody.Tag != "demo" || len(createBody.Paths) != 1 || createBody.Paths[0] != "/a/note.txt" || createBody.Ttl == nil || *createBody.Ttl != 3600 {
+		t.Fatalf("unexpected share request: %+v", createBody)
+	}
+	u, err := url.Parse(link)
+	if err != nil || u.Path != "/root/a/note.txt" || u.Query().Get("token") != "signed+tok" || !u.Query().Has("download") {
+		t.Fatalf("unexpected single-file share link: %q", link)
+	}
+
+	dirLink, err := b.Share(inst, []File{dirTarget}, 3600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uDir, err := url.Parse(dirLink)
+	if err != nil || uDir.Path != "/root/dir/sub/" || uDir.Query().Get("token") != "signed+tok" || uDir.Query().Has("download") {
+		t.Fatalf("unexpected single-dir share link: %q", dirLink)
+	}
+
+	multiLink, err := b.Share(inst, []File{fileTarget, dirTarget}, 3600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uMulti, err := url.Parse(multiLink)
+	if err != nil || uMulti.Path != "/root/" || uMulti.Query().Get("token") != "signed+tok" || uMulti.Query().Has("download") {
+		t.Fatalf("unexpected multi share link: %q", multiLink)
+	}
+
+	shares, err := b.ListShares("demo")
+	if err != nil || len(shares) != 1 || len(shares[0].Paths) != 2 || shares[0].Paths[0] != "/a/note.txt" {
+		t.Fatalf("unexpected shares: %+v err=%v", shares, err)
+	}
+}
+
+func TestInstanceVersionMapping(t *testing.T) {
+	b := testBackend(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/instances/list":
+			fmt.Fprint(w, `[{"tag":"demo","url":"https://demo.example.test","worker":"worker-demo","version":"2.10.0","customDomains":[]}]`)
+		case "/instances/deploy":
+			fmt.Fprint(w, `{"tag":"demo","url":"https://demo.example.test","worker":"worker-demo","version":"2.11.0","customDomains":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	instances, err := b.InstancesList()
+	if err != nil || len(instances) != 1 || instances[0].Version != "2.10.0" {
+		t.Fatalf("instances version mapping: instances=%+v err=%v", instances, err)
+	}
+	instance, err := b.Deploy("demo", "", "")
+	if err != nil || instance.Version != "2.11.0" {
+		t.Fatalf("deploy version mapping: instance=%+v err=%v", instance, err)
+	}
 }
 
 func TestStructuredRPCErrors(t *testing.T) {

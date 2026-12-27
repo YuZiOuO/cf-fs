@@ -2,6 +2,7 @@ package backend
 
 import (
 	"errors"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -158,6 +159,67 @@ func (b *Client) Delete(tag string, ids []string) error {
 		}
 	}
 	return nil
+}
+
+func (b *Client) Share(inst Instance, files []File, ttl int) (string, error) {
+	if len(files) == 0 {
+		return "", errors.New("no files to share")
+	}
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.Path
+	}
+	c, cancel := ctx()
+	defer cancel()
+	r, err := b.rpcClient.ShellShareCreateWithResponse(c, rpc.ShellShareCreateJSONRequestBody{
+		Tag: inst.ID, Paths: paths, Ttl: &ttl,
+	})
+	if err := b.check(r, err); err != nil {
+		return "", err
+	}
+	if r.JSON200 == nil {
+		return "", errors.New("empty share response")
+	}
+	base := inst.URL
+	if base == "" {
+		base = "https://" + inst.WorkerID + ".workers.dev"
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return "", err
+	}
+	basePath := strings.TrimSuffix(u.Path, "/")
+	q := u.Query()
+	q.Set("token", r.JSON200.Token)
+	if len(files) == 1 {
+		u.Path = path.Join(basePath, files[0].Path)
+		if files[0].Dir {
+			u.Path += "/"
+		} else {
+			q.Set("download", "")
+		}
+	} else {
+		u.Path = basePath + "/"
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+func (b *Client) ListShares(tag string) ([]Share, error) {
+	c, cancel := ctx()
+	defer cancel()
+	r, err := b.rpcClient.ShellShareListWithResponse(c, rpc.ShellShareListJSONRequestBody{Tag: tag})
+	if err := b.check(r, err); err != nil {
+		return nil, err
+	}
+	if r.JSON200 == nil {
+		return nil, errors.New("empty shares response")
+	}
+	shares := make([]Share, 0, len(*r.JSON200))
+	for _, item := range *r.JSON200 {
+		shares = append(shares, Share{Paths: item.Paths, Exp: time.Unix(int64(item.Exp), 0)})
+	}
+	return shares, nil
 }
 
 func CleanPath(p string) string {
