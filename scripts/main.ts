@@ -11,7 +11,10 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { z } from "zod";
 import pkg from "../package.json" with { type: "json" };
-import { CfFs, sdkRouter } from "../sdk";
+import { CfFs } from "../sdk";
+import { domains } from "../sdk/domains";
+import { instances } from "../sdk/instances";
+import { shell } from "../sdk/shell";
 import { procedure } from "../sdk/context";
 
 const clientId = "71ae241f48b639966dc6f9a4ebe832c4";
@@ -133,9 +136,9 @@ program
       console.log("No managed instances found.");
       return;
     }
-    console.log("TAG\tURL\tCUSTOM_DOMAINS");
-    for (const { tag, url, customDomains } of instances) {
-      console.log(`${tag}\t${url}\t${customDomains.join(",")}`);
+    console.log("TAG\tVERSION\tURL\tCUSTOM_DOMAINS");
+    for (const { tag, version, url, customDomains } of instances) {
+      console.log(`${tag}\t${version}\t${url}\t${customDomains.join(",")}`);
     }
   });
 
@@ -423,7 +426,9 @@ program
             rpcClient.context.clearInstanceCache();
           }),
       },
-      ...sdkRouter,
+      instances,
+      domains,
+      shell,
     };
 
     if (schema) {
@@ -455,7 +460,7 @@ program
             });
           if (!(err instanceof ORPCError))
             throw new ORPCError("INTERNAL_SERVER_ERROR", {
-              message: err instanceof Error ? err.message : String(err),
+              message: Error.isError(err) ? err.message : String(err),
               cause: err,
             });
         }),
@@ -476,7 +481,7 @@ program
       },
     });
     process.stdout.write(
-      `${JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token })}\n`,
+      `${JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token, version: pkg.version })}\n`,
     );
     try {
       await Bun.stdin.stream().pipeTo(new WritableStream());

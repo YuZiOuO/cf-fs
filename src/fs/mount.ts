@@ -5,7 +5,7 @@ import { EBUSY, ENOENT } from "./errors";
 import type { MountRecord } from "./interface";
 
 export class MountManager extends DurableObject {
-  constructor(ctx: DurableObjectState, env: CloudflareBindings) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS mounts (

@@ -5,6 +5,7 @@ export class FsError extends Error {
   }
 }
 
+export class EACCES extends FsError {}
 export class ENOENT extends FsError {}
 export class EEXIST extends FsError {}
 export class ENOTDIR extends FsError {}
@@ -16,6 +17,7 @@ export class EINVAL extends FsError {}
 export class EIO extends FsError {}
 
 const classes = [
+  EACCES,
   ENOENT,
   EEXIST,
   ENOTDIR,
@@ -32,7 +34,7 @@ const classes = [
  * 按 name 重建为本地类实例，使 instanceof 恢复可用。
  */
 export function rethrow(err: unknown): never {
-  if (err instanceof Error) {
+  if (Error.isError(err)) {
     for (const cls of classes) {
       if (err.name === cls.name) throw new cls(err.message);
     }

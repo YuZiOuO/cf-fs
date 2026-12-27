@@ -15,6 +15,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: canary
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
       - run: bun install --frozen-lockfile
       - run: bun run build
       - parallel:

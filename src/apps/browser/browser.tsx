@@ -11,6 +11,12 @@ type Entry = {
 };
 
 const title = `Index of ${decodeURIComponent(location.pathname)}`;
+function withToken(path: string) {
+  const url = new URL(path, location.href);
+  const token = new URLSearchParams(location.search).get("token");
+  if (token) url.searchParams.set("token", token);
+  return `${url.pathname}${url.search}`;
+}
 
 function Browser({ initialEntries }: { initialEntries: Entry[] }) {
   const [entries, setEntries] = useState(initialEntries);
@@ -22,7 +28,7 @@ function Browser({ initialEntries }: { initialEntries: Entry[] }) {
           onUploaded={async () => {
             setEntries(
               (await (
-                await fetch(location.pathname, {
+                await fetch(location.href, {
                   headers: { Accept: "application/json" },
                 })
               ).json()) as Entry[],
@@ -31,7 +37,7 @@ function Browser({ initialEntries }: { initialEntries: Entry[] }) {
         />
         <hr />
         <pre>
-          <a href="../">../</a>
+          <a href={withToken("../")}>../</a>
           {"\n"}
           {entries.map((entry) => {
             const width = 50;
@@ -43,11 +49,13 @@ function Browser({ initialEntries }: { initialEntries: Entry[] }) {
               .toUTCString()
               .slice(5)
               .split(" ");
-            const href = `${encodeURIComponent(entry.name).replace(
-              /[!'()*]/g,
-              (character) =>
-                `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
-            )}${entry.directory ? "/" : "?download"}`;
+            const href = withToken(
+              `${encodeURIComponent(entry.name).replace(
+                /[!'()*]/g,
+                (character) =>
+                  `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+              )}${entry.directory ? "/" : "?download"}`,
+            );
             return (
               <Fragment key={`${entry.name}:${entry.modifiedTime}`}>
                 {!entry.directory && (

@@ -12,7 +12,7 @@ export class InternalError extends SuperBlockError {}
 const classes = [ConflictError, InvalidConfigError, InternalError];
 
 export function rethrow(err: unknown): never {
-  if (err instanceof Error) {
+  if (Error.isError(err)) {
     for (const cls of classes) {
       if (err.name === cls.name) throw new cls(err.message);
     }

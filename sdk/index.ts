@@ -8,13 +8,8 @@ export { ORPCError };
 export { createContext } from "./context";
 export type { AuthContext, ClientOptions, Context } from "./context";
 
-export const sdkRouter = { instances, domains, shell };
-export type SdkClient = RouterClient<typeof sdkRouter>;
-export type Instance = Awaited<
-  ReturnType<SdkClient["instances"]["list"]>
->[number];
-export type Mount = Awaited<ReturnType<SdkClient["shell"]["findmnt"]>>[number];
-export type LsEntry = Awaited<ReturnType<SdkClient["shell"]["ls"]>>[number];
+const sdkRouter = { instances, domains, shell };
+type SdkClient = RouterClient<typeof sdkRouter>;
 
 export class CfFs {
   static readonly Error = ORPCError;
@@ -34,6 +29,13 @@ export class CfFs {
 
 export declare namespace CfFs {
   export type Options = ClientOptions;
+  export type Instance = Awaited<
+    ReturnType<SdkClient["instances"]["list"]>
+  >[number];
+  export type Mount = Awaited<
+    ReturnType<SdkClient["shell"]["findmnt"]>
+  >[number];
+  export type LsEntry = Awaited<ReturnType<SdkClient["shell"]["ls"]>>[number];
 }
 
 export default CfFs;

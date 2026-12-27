@@ -1,12 +1,17 @@
 import { Hono } from "hono";
 import { etag } from "hono/etag";
-import browserScript, { scriptPath } from "../../../.wrangler/browser";
-import { ENOENT } from "../../fs/errors";
+import browserScript, { scriptPath } from "virtual:browser";
+import { EACCES, ENOENT } from "../../fs/errors";
 import type { VirtualFileSystem } from "../../fs/interface";
 import { ls } from "../../shell";
 import * as vPath from "../../vPath";
 
-const browser = new Hono<{ Variables: { fs: VirtualFileSystem } }>();
+const browser = new Hono<{ Variables: { fs: VirtualFileSystem } }>().onError(
+  (err, c) => {
+    if (err instanceof EACCES) return c.text("Forbidden", 403);
+    throw err;
+  },
+);
 
 browser.get(scriptPath, etag(), (c) =>
   c.body(browserScript, 200, {

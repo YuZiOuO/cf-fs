@@ -4,7 +4,7 @@ import { EIO } from "./errors";
 export const LOCK_TTL_MS = 20_000;
 
 export class LockManager extends DurableObject {
-  constructor(ctx: DurableObjectState, env: CloudflareBindings) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     void this.ctx.blockConcurrencyWhile(async () => {
       const { sql } = this.ctx.storage;

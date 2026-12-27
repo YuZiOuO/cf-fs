@@ -13,7 +13,8 @@ dist/
 
 # deps
 node_modules/
-.wrangler
+.cloudflare
+*.tsbuildinfo
 
 # env
 .env

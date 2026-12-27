@@ -1,10 +1,11 @@
-import { os } from "@orpc/server";
+import { onError, os } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
+import { env } from "cloudflare:workers";
 import { Hono } from "hono";
+import { sign } from "hono/jwt";
 import { convert } from "unix-permissions";
-import { z } from "zod";
 import { FsError } from "../../fs/errors";
-import type { VirtualFileSystem } from "../../fs/interface";
+import type { Cred, VirtualFileSystem } from "../../fs/interface";
 import {
   cp,
   findmnt,
@@ -17,86 +18,13 @@ import {
   touch,
   umount,
 } from "../../shell";
+import { shellErrors, shellSchemas } from "./schema";
 
-export const shellSchemas = {
-  ls: {
-    input: z.object({ path: z.string().min(1) }),
-    output: z.array(
-      z.object({
-        name: z.string(),
-        kind: z.enum(["file", "dir"]),
-        size: z.number(),
-        permission: z.number(),
-        modifiedTime: z.number(),
-      }),
-    ),
-  },
-  mkdir: {
-    input: z.object({
-      path: z.string().min(1),
-      recursive: z.boolean().optional(),
-    }),
-  },
-  touch: {
-    input: z.object({ path: z.string().min(1) }),
-  },
-  cp: {
-    input: z.object({
-      from: z.string().min(1),
-      to: z.string().min(1),
-      recursive: z.boolean().optional(),
-    }),
-  },
-  rm: {
-    input: z.object({
-      path: z.string().min(1),
-      recursive: z.boolean().optional(),
-    }),
-  },
-  mv: {
-    input: z.object({ from: z.string().min(1), to: z.string().min(1) }),
-  },
-  mount: ((
-    config = {
-      r2: z.object({
-        type: z.literal("r2"),
-        binding: z.string().min(1),
-      }),
-      s3: z.object({
-        type: z.literal("s3"),
-        endpoint: z.url(),
-        bucket: z.string().min(1),
-        accessKeyId: z.string().min(1),
-        accessKeySecret: z.string().min(1),
-        region: z.string().min(1).optional(),
-      }),
-    },
-  ) => ({
-    input: z.object({
-      path: z.string().min(1),
-      config: z.discriminatedUnion("type", [config.r2, config.s3]),
-    }),
-    config,
-  }))(),
-  umount: {
-    input: z.object({ path: z.string().min(1) }),
-  },
-};
+export { shellErrors, shellSchemas } from "./schema";
 
 const procedure = os
-  .$context<{ fs: VirtualFileSystem }>()
-  .errors({
-    ENOENT: { status: 404 },
-    EEXIST: { status: 409 },
-    ENOTDIR: { status: 400 },
-    EISDIR: { status: 400 },
-    ENOTEMPTY: { status: 400 },
-    EXDEV: { status: 400 },
-    EBUSY: { status: 400 },
-    EINVAL: { status: 400 },
-    EIO: { status: 500 },
-    SHELL_ERROR: { status: 400 },
-  })
+  .$context<{ fs: VirtualFileSystem; cred: Cred }>()
+  .errors(shellErrors)
   .use(async ({ next, errors }) => {
     try {
       return await next();
@@ -112,6 +40,30 @@ const procedure = os
   });
 
 export const router = {
+  su: procedure
+    .input(shellSchemas.su.input)
+    .output(shellSchemas.su.output)
+    .handler(async ({ context, input, errors }) => {
+      if (context.cred.uid !== 0)
+        throw errors.EACCES({ message: "Permission denied" });
+      const exp = Math.floor(Date.now() / 1000) + input.ttl;
+      const token = await sign(
+        { uid: input.uid, gid: input.gid, groups: input.groups, exp },
+        env.SIGNING_KEY,
+        "HS256",
+      );
+      return { token, exp };
+    }),
+  chown: procedure
+    .input(shellSchemas.chown.input)
+    .handler(({ context, input }) =>
+      context.fs.userOperations.chown(input.path, input.uid, input.gid),
+    ),
+  chmod: procedure
+    .input(shellSchemas.chmod.input)
+    .handler(({ context, input }) =>
+      context.fs.userOperations.chmod(input.path, convert.stat(input.mode)),
+    ),
   ls: procedure
     .input(shellSchemas.ls.input)
     .handler(async ({ context, input }) =>
@@ -152,13 +104,19 @@ export const router = {
     .handler(({ context, input }) => umount(context.fs, input.path)),
 };
 
-export default new Hono<{ Variables: { fs: VirtualFileSystem } }>().all(
+export default new Hono<{
+  Variables: { cred: Cred; fs: VirtualFileSystem };
+}>().all(
   "*",
   ((handler) => async (c) => {
     const { matched, response } = await handler.handle(c.req.raw, {
       prefix: "/__cf_fs/shell",
-      context: { fs: c.get("fs") },
+      context: { fs: c.get("fs"), cred: c.get("cred") },
     });
     return matched ? response : c.notFound();
-  })(new RPCHandler(router)),
+  })(
+    new RPCHandler(router, {
+      interceptors: [onError((error) => console.error(error))],
+    }),
+  ),
 );
