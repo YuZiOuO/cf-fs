@@ -13,13 +13,13 @@ type Account struct {
 }
 
 type Instance struct {
-	ID, Tag, URL, Username, Password, Status, Color, WorkerID, Version string
-	Mounts                                                             []Mount
-	Domains                                                            []Domain
+	Tag, URL, Username, WorkerID, Version string
+	Mounts                                []Mount
+	Domains                               []Domain
 }
 
 type Mount struct {
-	ID, Path, Kind, Name, Bucket, Endpoint, AccessKeyID, AccessKeySecret, Region string
+	Path, Kind, Name, Bucket, Endpoint, AccessKeyID, AccessKeySecret, Region string
 }
 
 type Domain struct {
@@ -32,10 +32,10 @@ type Certificate struct {
 }
 
 type File struct {
-	ID, InstanceID, Path string
-	Dir                  bool
-	Size                 int64
-	Modified             time.Time
+	InstanceID, Path string
+	Dir              bool
+	Size             int64
+	Modified         time.Time
 }
 
 type Share struct {
@@ -45,8 +45,7 @@ type Share struct {
 
 type Transfer struct {
 	ID, Name, Direction, Status, Speed, Group string
-	Progress                                  int
-	Indeterminate, CanPause                   bool
+	Progress                                  int // -1 for indeterminate, 0..100 for percentage
 }
 
 var ErrUnauthorized = errors.New("unauthorized")
@@ -56,7 +55,6 @@ type APIError struct {
 	Status  int
 	Code    string
 	Message string
-	Defined bool
 }
 
 var fsErrorLabels = map[string]string{

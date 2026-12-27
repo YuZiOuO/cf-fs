@@ -9,46 +9,37 @@ import (
 type lang = language.Tag
 
 var (
-	langEN = language.English
-	langZH = language.Chinese
+	langEN      = language.English
+	langZH      = language.Chinese
+	defaultLang = langEN
 )
 
 func init() {
 	for k, v := range zhMessages {
 		_ = message.SetString(langZH, k, v)
 	}
-}
-
-func detectLang() lang {
-	locales, err := locale.GetLocales()
-	if err != nil {
-		return langEN
-	}
-	var tags []language.Tag
-	for _, s := range locales {
-		if tag, err := language.Parse(s); err == nil {
-			tags = append(tags, tag)
+	if locales, err := locale.GetLocales(); err == nil {
+		var tags []language.Tag
+		for _, s := range locales {
+			if tag, err := language.Parse(s); err == nil {
+				tags = append(tags, tag)
+			}
+		}
+		if _, idx, _ := language.NewMatcher([]language.Tag{langEN, langZH}).Match(tags...); idx == 1 {
+			defaultLang = langZH
 		}
 	}
-	_, idx, _ := language.NewMatcher([]language.Tag{langEN, langZH}).Match(tags...)
-	if idx == 1 {
-		return langZH
-	}
-	return langEN
 }
 
 func (a *App) t(en string, args ...any) string {
-	return message.NewPrinter(a.snap().Lang).Sprintf(en, args...)
+	return message.NewPrinter(a.lang.Peek()).Sprintf(en, args...)
 }
 
 func (a *App) toggleLang() {
-	next := langZH
-	if a.snap().Lang == langZH {
-		next = langEN
-	}
-	a.update(func(d *uiData) { d.Lang = next })
-	if a.lang != nil {
-		a.lang.Set(next)
+	if a.lang.Peek() == langZH {
+		a.lang.Set(langEN)
+	} else {
+		a.lang.Set(langZH)
 	}
 }
 
@@ -65,7 +56,6 @@ var zhMessages = map[string]string{
 	"Sign in":                         "登录",
 	"Sign in to Cloudflare":           "登录 Cloudflare",
 	"Sign in with Cloudflare":         "使用 Cloudflare 登录",
-	"folder not found":                "文件夹不存在",
 	"sign in is not complete":         "登录尚未完成",
 	"Sign in timed out":               "登录超时",
 	"No Cloudflare accounts found":    "未找到 Cloudflare 账号",

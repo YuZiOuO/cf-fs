@@ -1,7 +1,6 @@
 package rpc
 
 import (
-	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -22,25 +21,19 @@ import (
 )
 
 type Sidecar struct {
-	URL, Token string
-	Version    string
-	HTTPClient *http.Client
-	Client     *ClientWithResponses
-	cmd        *exec.Cmd
-	stdin      io.WriteCloser
-	done       chan error
-	once       sync.Once
+	Version string
+	Client  *ClientWithResponses
+	cmd     *exec.Cmd
+	stdin   io.WriteCloser
+	done    chan error
+	once    sync.Once
 }
 
-type loggingTransport struct{ base http.RoundTripper }
+type loggingTransport struct{}
 
-func (t loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	start := time.Now()
-	base := t.base
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	res, err := base.RoundTrip(req)
+	res, err := http.DefaultTransport.RoundTrip(req)
 	d := time.Since(start).Round(time.Millisecond)
 	if err != nil {
 		log.Printf("[rpc] %s %s -> err=%v (%s)", req.Method, req.URL.Path, err, d)
@@ -108,49 +101,44 @@ func Start() (*Sidecar, error) {
 		_ = stdin.Close()
 		return nil, err
 	}
-	m := &Sidecar{cmd: cmd, stdin: stdin, done: make(chan error, 1), HTTPClient: &http.Client{Transport: loggingTransport{}}}
+	m := &Sidecar{cmd: cmd, stdin: stdin, done: make(chan error, 1)}
 	go func() { m.done <- cmd.Wait() }()
-	line := make(chan []byte, 1)
-	readErr := make(chan error, 1)
+	type handshake struct {
+		URL     string `json:"url"`
+		Token   string `json:"token"`
+		Version string `json:"version"`
+	}
+	resCh := make(chan struct {
+		hello handshake
+		err   error
+	}, 1)
 	go func() {
-		s := bufio.NewScanner(stdout)
-		s.Buffer(make([]byte, 4096), 1024*1024)
-		if s.Scan() {
-			line <- append([]byte(nil), s.Bytes()...)
-			return
-		}
-		if err := s.Err(); err != nil {
-			readErr <- err
-		} else {
-			readErr <- io.EOF
-		}
+		var h handshake
+		err := json.NewDecoder(stdout).Decode(&h)
+		resCh <- struct {
+			hello handshake
+			err   error
+		}{h, err}
 	}()
+	var baseURL, token string
 	select {
-	case b := <-line:
-		var hello struct {
-			URL     string `json:"url"`
-			Token   string `json:"token"`
-			Version string `json:"version"`
-		}
-		if err := json.Unmarshal(b, &hello); err != nil {
+	case res := <-resCh:
+		if res.err != nil {
 			_ = m.Close()
-			return nil, fmt.Errorf("sidecar handshake: %w", err)
+			return nil, fmt.Errorf("sidecar handshake: %w", res.err)
 		}
-		if hello.URL == "" || hello.Token == "" {
+		if res.hello.URL == "" || res.hello.Token == "" {
 			_ = m.Close()
 			return nil, errors.New("sidecar handshake missing URL or token")
 		}
-		m.URL, m.Token, m.Version = strings.TrimRight(hello.URL, "/"), hello.Token, hello.Version
-		log.Printf("[sidecar] ready %s", m.URL)
-	case err := <-readErr:
-		_ = m.Close()
-		return nil, fmt.Errorf("sidecar handshake: %w", err)
+		baseURL, token, m.Version = strings.TrimRight(res.hello.URL, "/"), res.hello.Token, res.hello.Version
+		log.Printf("[sidecar] ready %s", baseURL)
 	case <-time.After(15 * time.Second):
 		_ = m.Close()
 		return nil, errors.New("sidecar handshake timed out")
 	}
-	m.Client, err = NewClientWithResponses(m.URL, WithHTTPClient(m.HTTPClient), WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
-		req.Header.Set("Authorization", "Bearer "+m.Token)
+	m.Client, err = NewClientWithResponses(baseURL, WithHTTPClient(&http.Client{Transport: loggingTransport{}}), WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
+		req.Header.Set("Authorization", "Bearer "+token)
 		return nil
 	}))
 	if err != nil {

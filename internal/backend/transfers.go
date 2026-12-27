@@ -1,418 +1,297 @@
 package backend
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"os"
 	"slices"
-	"strings"
+	"sync"
 	"time"
-
-	"cf-fs-desktop/internal/rpc"
 
 	"github.com/VividCortex/ewma"
 	"github.com/dustin/go-humanize"
+	"github.com/tmaxmax/go-sse"
 )
 
+type Transfers struct {
+	onChange  func()
+	onError   func(error)
+	mu        sync.RWMutex
+	items     []*transferTask
+	seq       uint64
+	semMu     sync.Mutex
+	semCond   *sync.Cond
+	active    int
+	maxActive int
+}
+
 type transferTask struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	tag        string
-	remotePath string
-	localPath  string
-	partPath   string
-	totalSize  int64
-	lastBytes  int64
-	lastTime   time.Time
-	speed      ewma.MovingAverage
-	done       chan struct{}
-	cancelled  bool
+	Transfer
+	run       func(context.Context) (*http.Response, error)
+	onDone    func()
+	onCleanup func()
+	totalSize int64
+	ctx       context.Context
+	cancel    context.CancelFunc
+	done      chan struct{}
+	lastBytes int64
+	lastTime  time.Time
+	speed     ewma.MovingAverage
 }
 
-func (b *Client) Transfers() []Transfer {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return slices.Clone(b.transfers)
+func NewTransfers(onChange func(), onError func(error)) *Transfers {
+	q := &Transfers{onChange: onChange, onError: onError, maxActive: 2}
+	q.semCond = sync.NewCond(&q.semMu)
+	return q
 }
 
-func (b *Client) TransferStatus(id string) string {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	if i, ok := b.transferIndex[id]; ok {
-		return b.transfers[i].Status
+func (q *Transfers) List() []Transfer {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	out := make([]Transfer, len(q.items))
+	for i, t := range q.items {
+		out[i] = t.Transfer
 	}
-	return ""
+	return out
 }
 
-func transferBusy(status string) bool {
-	return status == "active" || status == "paused" || status == "queued"
-}
-
-func (b *Client) AddTransfer(name, direction string, group ...string) string {
+func (q *Transfers) Enqueue(item Transfer, totalSize int64, run func(context.Context) (*http.Response, error), onDone, onCleanup func()) string {
 	c, cancel := context.WithCancel(context.Background())
-	grp := ""
-	if len(group) > 0 {
-		grp = group[0]
+	q.mu.Lock()
+	q.seq++
+	item.ID = fmt.Sprintf("tx-%d", q.seq)
+	item.Status = "queued"
+	if totalSize <= 0 {
+		item.Progress = -1
 	}
-	b.mu.Lock()
-	b.transferSeq++
-	id := fmt.Sprintf("tx-%d", b.transferSeq)
-	if b.transferTasks == nil {
-		b.transferTasks = make(map[string]*transferTask)
-		b.transferIndex = make(map[string]int)
+	t := &transferTask{
+		Transfer:  item,
+		run:       run,
+		onDone:    onDone,
+		onCleanup: onCleanup,
+		totalSize: totalSize,
+		ctx:       c,
+		cancel:    cancel,
+		speed:     ewma.NewMovingAverage(),
 	}
-	b.transferTasks[id] = &transferTask{ctx: c, cancel: cancel, speed: ewma.NewMovingAverage()}
-	b.transferIndex[id] = len(b.transfers)
-	b.transfers = append(b.transfers, Transfer{ID: id, Name: name, Direction: direction, Group: grp, Status: "active", Indeterminate: direction == "upload"})
-	b.mu.Unlock()
-	return id
+	q.items = append(q.items, t)
+	q.mu.Unlock()
+	if q.onChange != nil {
+		q.onChange()
+	}
+	q.spawn(t, false)
+	return item.ID
 }
 
-func (b *Client) SetTransfer(id, status string, done, total int64) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for i := range b.transfers {
-		if b.transfers[i].ID != id || b.transfers[i].Status == "paused" || b.transfers[i].Status == "cancelled" {
-			continue
-		}
-		b.transfers[i].Status = status
-		if total > 0 {
-			b.transfers[i].Progress = int(100 * done / total)
-		}
-		if status == "complete" {
-			b.transfers[i].Progress = 100
-			b.transfers[i].Indeterminate = false
+func (q *Transfers) Pause(id string) {
+	q.mu.Lock()
+	if i := slices.IndexFunc(q.items, func(t *transferTask) bool { return t.ID == id }); i >= 0 {
+		if t := q.items[i]; t.Status == "active" && t.Direction == "download" && t.Progress >= 0 {
+			t.Status = "paused"
+			t.cancel()
 		}
 	}
-}
-
-func (b *Client) finishTransfer(id string, err error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for i := range b.transfers {
-		if b.transfers[i].ID != id || b.transfers[i].Status != "active" {
-			continue
-		}
-		if err != nil {
-			b.transfers[i].Status = "error"
-		} else {
-			b.transfers[i].Status = "complete"
-			b.transfers[i].Progress = 100
-		}
-		b.transfers[i].Indeterminate = false
-		b.transfers[i].CanPause = false
+	q.mu.Unlock()
+	if q.onChange != nil {
+		q.onChange()
 	}
 }
 
-func (b *Client) PauseTransfer(id string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	for i := range b.transfers {
-		if b.transfers[i].ID == id && b.transfers[i].Status == "active" && b.transfers[i].CanPause {
-			b.transfers[i].Status = "paused"
-			b.transferTasks[id].cancel()
-		}
+func (q *Transfers) Resume(id string) {
+	q.mu.RLock()
+	i := slices.IndexFunc(q.items, func(t *transferTask) bool { return t.ID == id })
+	var t *transferTask
+	if i >= 0 && q.items[i].Status == "paused" {
+		t = q.items[i]
+	}
+	q.mu.RUnlock()
+	if t != nil {
+		q.spawn(t, true)
 	}
 }
 
-func (b *Client) CancelTransfer(id string) {
-	b.mu.Lock()
-	var partPath string
-	for i := range b.transfers {
-		if b.transfers[i].ID == id && transferBusy(b.transfers[i].Status) {
-			b.transfers[i].Status = "cancelled"
-			b.transfers[i].CanPause = false
-			b.transfers[i].Indeterminate = false
-			b.transferTasks[id].cancelled = true
-			b.transferTasks[id].cancel()
-			partPath = b.transferTasks[id].partPath
+func (q *Transfers) Cancel(id string) {
+	q.mu.Lock()
+	var cleanup func()
+	if i := slices.IndexFunc(q.items, func(t *transferTask) bool { return t.ID == id }); i >= 0 {
+		if t := q.items[i]; t.Status == "active" || t.Status == "paused" || t.Status == "queued" {
+			t.Status = "cancelled"
+			t.Progress = max(0, t.Progress)
+			t.cancel()
+			cleanup = t.onCleanup
 		}
 	}
-	b.mu.Unlock()
-	if partPath != "" {
-		_ = os.Remove(partPath)
+	q.mu.Unlock()
+	if cleanup != nil {
+		cleanup()
+	}
+	if q.onChange != nil {
+		q.onChange()
 	}
 }
 
-func (b *Client) ClearTransfers() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
+func (q *Transfers) Clear() {
+	q.mu.Lock()
+	busy := func(s string) bool { return s == "active" || s == "paused" || s == "queued" }
 	busyGroups := map[string]bool{}
-	for _, v := range b.transfers {
-		if v.Group != "" && transferBusy(v.Status) {
-			busyGroups[v.Group] = true
+	for _, t := range q.items {
+		if t.Group != "" && busy(t.Status) {
+			busyGroups[t.Group] = true
 		}
 	}
-	b.transfers = slices.DeleteFunc(b.transfers, func(v Transfer) bool {
-		if v.Group != "" && busyGroups[v.Group] {
+	q.items = slices.DeleteFunc(q.items, func(t *transferTask) bool {
+		if t.Group != "" && busyGroups[t.Group] {
 			return false
 		}
-		if v.Status == "complete" || v.Status == "cancelled" || v.Status == "error" {
-			delete(b.transferTasks, v.ID)
-			return true
-		}
-		return false
+		return !busy(t.Status)
 	})
-	clear(b.transferIndex)
-	for i, transfer := range b.transfers {
-		b.transferIndex[transfer.ID] = i
+	q.mu.Unlock()
+	if q.onChange != nil {
+		q.onChange()
 	}
 }
 
-func (b *Client) readTransferSSE(id string, totalHint int64, r *http.Response, progress func()) error {
-	defer r.Body.Close()
-	if err := b.checkHTTP(r); err != nil {
-		return err
-	}
-	s := bufio.NewScanner(r.Body)
-	s.Buffer(make([]byte, 4096), 1024*1024)
-	event := "message"
-	for s.Scan() {
-		line := s.Text()
-		if line == "" {
-			event = "message"
-			continue
-		}
-		if name, ok := strings.CutPrefix(line, "event:"); ok {
-			event = strings.TrimSpace(name)
-			continue
-		}
-		payload, ok := strings.CutPrefix(line, "data:")
-		if !ok {
-			continue
-		}
-		raw := []byte(strings.TrimSpace(payload))
-		if event == "error" {
-			return b.checkResponse(http.StatusBadGateway, raw)
-		}
-		if id == "" {
-			continue
-		}
-		var ev struct {
-			Transferred int64 `json:"transferred"`
-			Total       int64 `json:"total"`
-		}
-		if json.Unmarshal(raw, &ev) != nil {
-			continue
-		}
-		if ev.Total <= 0 {
-			ev.Total = totalHint
-		}
-		now := time.Now()
-		b.mu.Lock()
-		speed := ""
-		if task := b.transferTasks[id]; task != nil {
-			if task.lastTime.IsZero() || ev.Transferred < task.lastBytes {
-				task.lastTime, task.lastBytes = now, ev.Transferred
-			} else if dt := now.Sub(task.lastTime); dt >= 200*time.Millisecond {
-				task.speed.Add(float64(ev.Transferred-task.lastBytes) / dt.Seconds())
-				task.lastTime, task.lastBytes = now, ev.Transferred
-			}
-			if bps := task.speed.Value(); bps > 0 {
-				speed = humanize.IBytes(uint64(bps)) + "/s"
-			}
-		}
-		for i := range b.transfers {
-			if b.transfers[i].ID == id && b.transfers[i].Status == "active" {
-				b.transfers[i].Speed = speed
-				if ev.Total > 0 {
-					b.transfers[i].Indeterminate = false
-					b.transfers[i].Progress = min(99, int(100*ev.Transferred/ev.Total))
-				} else {
-					b.transfers[i].Indeterminate = true
-				}
-			}
-		}
-		b.mu.Unlock()
-		if progress != nil {
-			progress()
-		}
-	}
-	return s.Err()
-}
-
-func (b *Client) UploadFile(id, tag, remotePath, localPath string, progress func()) (err error) {
-	b.acquireTransfer()
-	defer b.releaseTransfer()
-	b.mu.Lock()
-	task := b.transferTasks[id]
-	if i, ok := b.transferIndex[id]; !ok || b.transfers[i].Status == "cancelled" {
-		b.mu.Unlock()
-		return nil
-	}
-	task.tag, task.remotePath, task.localPath = tag, remotePath, localPath
-	wasQueued := false
-	for i := range b.transfers {
-		if b.transfers[i].ID == id && b.transfers[i].Status != "cancelled" {
-			wasQueued = b.transfers[i].Status == "queued"
-			b.transfers[i].Status = "active"
-			b.transfers[i].Indeterminate = true
-		}
-	}
-	b.mu.Unlock()
-	if wasQueued && progress != nil {
-		progress()
-	}
-	defer func() { b.finishTransfer(id, err) }()
-	r, err := b.rpcClient.ShellUpload(task.ctx, rpc.ShellUploadJSONRequestBody{
-		Tag:       tag,
-		Path:      remotePath,
-		LocalPath: localPath,
-	})
-	if err != nil {
-		return err
-	}
-	if err := b.readTransferSSE(id, 0, r, progress); err != nil {
-		return err
-	}
-	b.finishTransfer(id, nil)
-	if progress != nil {
-		progress()
-	}
-	return nil
-}
-
-func (b *Client) DownloadFile(id, tag, remotePath, localPath string, totalSize int64, progress func()) error {
-	b.acquireTransfer()
-	defer b.releaseTransfer()
-	b.mu.Lock()
-	task := b.transferTasks[id]
-	if i, ok := b.transferIndex[id]; !ok || b.transfers[i].Status == "cancelled" {
-		b.mu.Unlock()
-		return nil
-	}
-	task.tag, task.remotePath, task.localPath, task.partPath, task.totalSize = tag, remotePath, localPath, localPath+".ipull", totalSize
-	task.done = make(chan struct{})
-	for i := range b.transfers {
-		if b.transfers[i].ID == id && b.transfers[i].Status != "cancelled" {
-			b.transfers[i].Status = "active"
-			b.transfers[i].CanPause = totalSize > 0
-			b.transfers[i].Indeterminate = totalSize <= 0
-		}
-	}
-	b.mu.Unlock()
-	if progress != nil {
-		progress()
-	}
-	return b.downloadTransfer(id, task, progress)
-}
-
-func (b *Client) ResumeTransfer(id string, progress func()) error {
-	b.acquireTransfer()
-	defer b.releaseTransfer()
-	b.mu.Lock()
-	task := b.transferTasks[id]
-	if task != nil && b.transfers[b.transferIndex[id]].Status == "cancelled" {
-		b.mu.Unlock()
-		return nil
-	}
-	if task == nil || task.done == nil {
-		b.mu.Unlock()
-		return errors.New("download cannot be resumed")
-	}
-	paused := false
-	for i := range b.transfers {
-		if b.transfers[i].ID == id && b.transfers[i].Status == "paused" {
-			paused = true
-		}
-	}
-	if !paused {
-		b.mu.Unlock()
-		return errors.New("download is not paused")
-	}
-	done := task.done
-	b.mu.Unlock()
-	<-done
-	b.mu.Lock()
-	for i := range b.transfers {
-		if b.transfers[i].ID == id && b.transfers[i].Status == "paused" {
-			task.ctx, task.cancel = context.WithCancel(context.Background())
-			task.done = make(chan struct{})
-			b.transfers[i].Status = "active"
-			b.mu.Unlock()
-			if progress != nil {
-				progress()
-			}
-			return b.downloadTransfer(id, task, progress)
-		}
-	}
-	b.mu.Unlock()
-	return nil
-}
-
-func (b *Client) downloadTransfer(id string, task *transferTask, progress func()) (err error) {
-	defer close(task.done)
-	defer func() {
-		b.finishTransfer(id, err)
-		b.mu.RLock()
-		paused := false
-		for _, t := range b.transfers {
-			if t.ID == id {
-				paused = t.Status == "paused"
-			}
-		}
-		removePart := task.cancelled || (err != nil && !paused)
-		b.mu.RUnlock()
-		if removePart {
-			_ = os.Remove(task.partPath)
-		}
-	}()
-	r, err := b.rpcClient.ShellDownload(task.ctx, rpc.ShellDownloadJSONRequestBody{
-		Tag:       task.tag,
-		Path:      task.remotePath,
-		LocalPath: task.localPath,
-	})
-	if err != nil {
-		return err
-	}
-	if err := b.readTransferSSE(id, task.totalSize, r, progress); err != nil {
-		return err
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err := task.ctx.Err(); err != nil {
-		return err
-	}
-	for i := range b.transfers {
-		if b.transfers[i].ID == id {
-			b.transfers[i].Status = "complete"
-			b.transfers[i].Progress = 100
-			b.transfers[i].Indeterminate = false
-			b.transfers[i].CanPause = false
-		}
-	}
-	return nil
-}
-
-func (b *Client) acquireTransfer() {
-	b.transferMu.Lock()
-	for b.activeTransfers >= b.maxTransfers {
-		b.transferCond.Wait()
-	}
-	b.activeTransfers++
-	b.transferMu.Unlock()
-}
-func (b *Client) releaseTransfer() {
-	b.transferMu.Lock()
-	b.activeTransfers--
-	b.transferCond.Broadcast()
-	b.transferMu.Unlock()
-}
-func (b *Client) SetMaxTransfers(n int) {
+func (q *Transfers) SetMax(n int) {
 	if n < 1 {
 		n = 1
 	}
-	b.transferMu.Lock()
-	b.maxTransfers = n
-	b.transferCond.Broadcast()
-	b.transferMu.Unlock()
+	q.semMu.Lock()
+	q.maxActive = n
+	q.semCond.Broadcast()
+	q.semMu.Unlock()
 }
-func (b *Client) MaxTransfers() int {
-	b.transferMu.Lock()
-	defer b.transferMu.Unlock()
-	return b.maxTransfers
+
+func (q *Transfers) spawn(t *transferTask, resume bool) {
+	go func() {
+		q.semMu.Lock()
+		for q.active >= q.maxActive {
+			q.semCond.Wait()
+		}
+		q.active++
+		q.semMu.Unlock()
+		defer func() {
+			q.semMu.Lock()
+			q.active--
+			q.semCond.Broadcast()
+			q.semMu.Unlock()
+		}()
+
+		if resume {
+			q.mu.RLock()
+			prev := t.done
+			q.mu.RUnlock()
+			if prev != nil {
+				<-prev
+			}
+		}
+
+		q.mu.Lock()
+		if resume && t.Status != "paused" || !resume && t.Status == "cancelled" {
+			q.mu.Unlock()
+			return
+		}
+		if resume {
+			t.ctx, t.cancel = context.WithCancel(context.Background())
+		}
+		done := make(chan struct{})
+		t.done = done
+		t.Status = "active"
+		taskCtx := t.ctx
+		q.mu.Unlock()
+		defer close(done)
+		if q.onChange != nil {
+			q.onChange()
+		}
+
+		var err error
+		if r, reqErr := t.run(taskCtx); reqErr != nil {
+			err = reqErr
+		} else if sseErr := q.readSSE(t, r); sseErr != nil {
+			err = sseErr
+		} else {
+			err = taskCtx.Err()
+		}
+
+		q.mu.Lock()
+		if t.Status == "active" {
+			if err != nil {
+				t.Status = "error"
+				t.Progress = max(0, t.Progress)
+			} else {
+				t.Status = "complete"
+				t.Progress = 100
+			}
+		}
+		status := t.Status
+		q.mu.Unlock()
+
+		if t.onCleanup != nil && (status == "cancelled" || (err != nil && status != "paused")) {
+			t.onCleanup()
+		}
+		if err != nil && status == "error" && q.onError != nil {
+			q.onError(err)
+		} else if status == "complete" && t.onDone != nil {
+			t.onDone()
+		}
+		if q.onChange != nil {
+			q.onChange()
+		}
+	}()
+}
+
+func (q *Transfers) readSSE(t *transferTask, r *http.Response) error {
+	defer r.Body.Close()
+	if r.StatusCode < 200 || r.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		return checkResponse(r.StatusCode, body)
+	}
+	lastNotify := time.Time{}
+	for ev, err := range sse.Read(r.Body, nil) {
+		if err != nil {
+			return err
+		}
+		if ev.Type == "error" {
+			return checkResponse(http.StatusBadGateway, []byte(ev.Data))
+		}
+		var msg struct {
+			Transferred int64 `json:"transferred"`
+			Total       int64 `json:"total"`
+		}
+		if json.Unmarshal([]byte(ev.Data), &msg) != nil {
+			continue
+		}
+		if msg.Total <= 0 {
+			msg.Total = t.totalSize
+		}
+		now := time.Now()
+		q.mu.Lock()
+		if t.lastTime.IsZero() || msg.Transferred < t.lastBytes {
+			t.lastTime, t.lastBytes = now, msg.Transferred
+		} else if dt := now.Sub(t.lastTime); dt >= 200*time.Millisecond {
+			t.speed.Add(float64(msg.Transferred-t.lastBytes) / dt.Seconds())
+			t.lastTime, t.lastBytes = now, msg.Transferred
+		}
+		if t.Status == "active" {
+			if bps := t.speed.Value(); bps > 0 {
+				t.Speed = humanize.IBytes(uint64(bps)) + "/s"
+			} else {
+				t.Speed = ""
+			}
+			if msg.Total > 0 {
+				t.Progress = min(99, int(100*msg.Transferred/msg.Total))
+			} else {
+				t.Progress = -1
+			}
+		}
+		q.mu.Unlock()
+		if time.Since(lastNotify) > 100*time.Millisecond {
+			lastNotify = now
+			if q.onChange != nil {
+				q.onChange()
+			}
+		}
+	}
+	return nil
 }
