@@ -36,6 +36,9 @@ export declare namespace CfFs {
     ReturnType<SdkClient["shell"]["findmnt"]>
   >[number];
   export type LsEntry = Awaited<ReturnType<SdkClient["shell"]["ls"]>>[number];
+  export type Share = Awaited<
+    ReturnType<SdkClient["shell"]["share"]["list"]>
+  >[number];
 }
 
 export default CfFs;

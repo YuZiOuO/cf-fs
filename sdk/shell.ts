@@ -13,6 +13,8 @@ import { createHash } from "node:crypto";
 import { downloadFile } from "ipull";
 import { Upload } from "tus-js-client";
 import { z } from "zod";
+import type { router as shareRouter } from "../src/apps/share";
+import { shareErrors, shareSchemas } from "../src/apps/share/schema";
 import type { router as bashRouter } from "../src/apps/bash";
 import { bashErrors, bashSchemas } from "../src/apps/bash/schema";
 import type { UploadAppType } from "../src/apps/upload";
@@ -24,6 +26,11 @@ const maxParallelUploads = 6;
 const bashProcedure = procedure.errors({
   UPSTREAM_FAILED: { status: 502 },
   ...bashErrors,
+});
+
+const shareProcedure = procedure.errors({
+  UPSTREAM_FAILED: { status: 502 },
+  ...shareErrors,
 });
 
 async function bashCall(ctx: Context, instanceTag: string) {
@@ -38,6 +45,30 @@ async function bashCall(ctx: Context, instanceTag: string) {
       interceptors: [
         onError((cause) => {
           if (cause instanceof ORPCError && cause.code in bashErrors) return;
+          throw new ORPCError("UPSTREAM_FAILED", {
+            status: 502,
+            defined: true,
+            message: Error.isError(cause) ? cause.message : String(cause),
+            cause,
+          });
+        }),
+      ],
+    }),
+  );
+}
+
+async function shareCall(ctx: Context, instanceTag: string) {
+  const [{ baseUrl }, { token }] = await Promise.all([
+    ctx.getInstance(instanceTag),
+    ctx.options.auth(),
+  ]);
+  return createORPCClient<RouterClient<typeof shareRouter>>(
+    new RPCLink({
+      url: `${baseUrl}/__cf_fs/share`,
+      headers: () => ({ Authorization: `Bearer ${token}` }),
+      interceptors: [
+        onError((cause) => {
+          if (cause instanceof ORPCError && cause.code in shareErrors) return;
           throw new ORPCError("UPSTREAM_FAILED", {
             status: 502,
             defined: true,
@@ -478,4 +509,18 @@ export const shell = {
       }
       await task;
     }),
+  share: {
+    create: shareProcedure
+      .input(shareSchemas.create.input.extend({ tag: z.string().min(1) }))
+      .output(shareSchemas.create.output)
+      .handler(async ({ context, input: { tag, ...args } }) =>
+        (await shareCall(context, tag)).create(args),
+      ),
+    list: shareProcedure
+      .input(z.object({ tag: z.string().min(1) }))
+      .output(shareSchemas.list.output)
+      .handler(async ({ context, input }) =>
+        (await shareCall(context, input.tag)).list(),
+      ),
+  },
 };

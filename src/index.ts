@@ -5,6 +5,7 @@ import browser from "./apps/browser";
 import download from "./apps/download";
 import upload from "./apps/upload";
 import bash from "./apps/bash";
+import share from "./apps/share";
 import { VirtualFileSystem, type Cred, type IVirtualFileSystem } from "./fs";
 
 const app = new Hono<{
@@ -18,6 +19,7 @@ const app = new Hono<{
     return next();
   })
   .route("/__cf_fs/bash", bash)
+  .route("/__cf_fs/share", share)
   .route("/", upload)
   .route("/", download)
   .route("/", browser)
