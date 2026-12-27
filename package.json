@@ -4,7 +4,7 @@
     "cf-fs": "^3.1.0"
   },
   "scripts": {
-    "prepare": "bun build --compile --minify node_modules/cf-fs/scripts/main.ts --outfile internal/rpc/bin/cf-fs-rpc",
+    "prepare": "bun scripts/build-sidecar.ts",
     "gen": "go generate ./internal/rpc"
   }
 }

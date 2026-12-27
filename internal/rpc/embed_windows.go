@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-//go:embed bin/cf-fs-rpc.exe
+//go:embed bin/cf-fs-rpc.exe.gz
 var embeddedRPC []byte
 
 const embeddedName = "cf-fs-rpc.exe"

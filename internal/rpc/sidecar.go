@@ -3,6 +3,7 @@ package rpc
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -67,17 +68,26 @@ func Start() (*Sidecar, error) {
 	}
 	dir := filepath.Join(cacheDir, "cf-fs-desktop", "sidecar", tag)
 	target := filepath.Join(dir, embeddedName)
-	if info, err := os.Stat(target); err != nil || info.Size() != int64(len(embeddedRPC)) {
+	if info, err := os.Stat(target); err != nil || info.Size() == 0 {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
+		gz, err := gzip.NewReader(bytes.NewReader(embeddedRPC))
+		if err != nil {
+			return nil, err
+		}
+		raw, err := io.ReadAll(gz)
+		_ = gz.Close()
+		if err != nil {
+			return nil, err
+		}
 		tmp := target + ".tmp"
-		if err := os.WriteFile(tmp, embeddedRPC, 0o755); err != nil {
+		if err := os.WriteFile(tmp, raw, 0o755); err != nil {
 			return nil, err
 		}
 		if err := os.Rename(tmp, target); err != nil {
 			_ = os.Remove(tmp)
-			if info, statErr := os.Stat(target); statErr != nil || info.Size() != int64(len(embeddedRPC)) {
+			if info, statErr := os.Stat(target); statErr != nil || info.Size() == 0 {
 				return nil, err
 			}
 		}
