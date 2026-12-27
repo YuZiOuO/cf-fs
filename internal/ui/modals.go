@@ -604,7 +604,7 @@ func (a *App) destroyModal(p palette) {
 				a.loadSelected()
 				time.AfterFunc(450*time.Millisecond, func() { mygo.RunOnMain(func() { a.show("") }) })
 			})
-		}, s.Background(colors(a.theme).danger))
+		}, s.Background(liveColors.danger))
 	})
 }
 

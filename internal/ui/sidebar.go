@@ -13,13 +13,8 @@ import (
 
 func (a *App) sidebar() {
 	toggleTheme := func() {
-		if a.theme == lightTheme {
-			a.theme = darkTheme
-		} else {
-			a.theme = lightTheme
-		}
-		a.refresh()
-		native.Current().SetTheme(theme(a.theme))
+		a.dark = !a.dark
+		native.Current().SetTheme(theme(a.dark))
 	}
 	concurrencyOpen := native.NewSignal(false)
 	concurrencyButton := func(place native.Placement) {
@@ -39,7 +34,7 @@ func (a *App) sidebar() {
 		if a.sidebarCollapsed {
 			w = 50
 		}
-		p := colors(a.theme)
+		p := liveColors
 		return s.Of(s.Width(w), s.Height(s.Fill), s.NoShrink(true), s.Background(p.wash), s.BorderWidth(0, 1, 0, 0), s.BorderColor(p.border))
 	}), native.Animate(&native.Transition{Width: true, Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
 		native.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
@@ -78,7 +73,7 @@ func (a *App) instanceRow(inst *native.Store[backend.Instance]) {
 	native.Column().Style(s.Radius(6), s.BorderWidth(1), s.Gap(2), s.Dynamic(func() s.Attr {
 		a.rev.Get()
 		chosen := inst.Get().Tag == a.selectedInstance
-		p := colors(a.theme)
+		p := liveColors
 		bg, border, hover := s.Transparent, s.Transparent, p.hover
 		if chosen {
 			bg, border, hover = p.chosen, p.strong, p.chosen

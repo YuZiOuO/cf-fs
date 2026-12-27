@@ -29,7 +29,7 @@ type App struct {
 	selectedFiles    []string
 	sort             sortMode
 
-	theme            themeMode
+	dark             bool
 	sidebarCollapsed bool
 	rev              *native.Signal[int]
 	transferRev      *native.Signal[int]
@@ -56,7 +56,6 @@ func New(c *backend.Client) *App {
 		client:      c,
 		path:        "/",
 		sort:        sortByName,
-		theme:       lightTheme,
 		connection:  "Connecting",
 		rev:         native.NewSignal(0),
 		transferRev: native.NewSignal(0),
@@ -252,8 +251,8 @@ func (a *App) actionButton(primary bool, key, label string, fn func(), extra ...
 func (a *App) View() {
 	a.winCtx = native.Current()
 	native.Watch(a.concurrency.Get, func(v, _ float64) { a.tx.SetMax(int(math.Round(v))) })
-	native.Current().SetThemes(theme(lightTheme), theme(darkTheme))
-	native.Current().SetTheme(theme(a.theme))
+	native.Current().SetThemes(theme(false), theme(true))
+	native.Current().SetTheme(theme(a.dark))
 	a.bootstrap()
 	native.DynamicOn(a.lang.Get, func(_ lang) {
 		native.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {

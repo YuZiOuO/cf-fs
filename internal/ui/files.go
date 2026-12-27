@@ -62,7 +62,7 @@ func (a *App) files() {
 		}
 		return out
 	}
-	native.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Dynamic(func() s.Attr { a.rev.Get(); return s.Background(colors(a.theme).base) }), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
+	native.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Background(liveColors.base), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
 		native.Show(func() bool { a.rev.Get(); return len(a.instances) == 0 }, func() {
 			native.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
 				native.Icon(iconDatabase).Style(s.Width(28), s.Height(28), s.TextColor(liveColors.subtle))
@@ -242,7 +242,7 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 	}
 	native.Row().OnHover(hovered.Set).Style(s.Height(34), s.Padding(0, 4), s.Align(s.Center), s.Gap(4), s.Radius(6), s.Dynamic(func() s.Attr {
 		a.rev.Get()
-		p := colors(a.theme)
+		p := liveColors
 		bg := s.Transparent
 		if slices.Contains(a.selectedFiles, f.Get().Path) {
 			bg = p.chosen

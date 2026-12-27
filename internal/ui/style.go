@@ -7,41 +7,25 @@ import (
 	native "github.com/egoist/mygo/ui"
 )
 
-type themeMode string
-
-const (
-	lightTheme themeMode = "light"
-	darkTheme  themeMode = "dark"
-)
-
 type palette struct{ wash, base, raised, hover, chosen, border, strong, text, muted, subtle, accent, danger, success, warning s.Color }
 
-// Stable elements use colors that follow the native theme without rebuilding.
-var liveColors = func() palette {
-	l, d := colors(lightTheme), colors(darkTheme)
-	return palette{
-		wash: s.LightDark(l.wash, d.wash), base: s.LightDark(l.base, d.base),
+var (
+	lightPalette = palette{s.Hex("#F5F4F0"), s.Hex("#FFFFFF"), s.Hex("#FFFFFF"), s.Hex("#ECEAE4"), s.Hex("#E8E6DF"), s.Hex("#E6E4DE"), s.Hex("#D2CFC7"), s.Hex("#1C1B18"), s.Hex("#6F6D66"), s.Hex("#9E9B93"), s.Hex("#2F6FED"), s.Hex("#D9383A"), s.Hex("#1F9D55"), s.Hex("#D97706")}
+	darkPalette  = palette{s.Hex("#161615"), s.Hex("#1C1C1A"), s.Hex("#232320"), s.Hex("#2A2A27"), s.Hex("#30302C"), s.Hex("#2C2C29"), s.Hex("#3E3E39"), s.Hex("#EDECE8"), s.Hex("#9A9890"), s.Hex("#6E6C65"), s.Hex("#4C8DFF"), s.Hex("#EF5350"), s.Hex("#34D399"), s.Hex("#FBBF24")}
+	liveColors   = palette{
+		wash: s.LightDark(lightPalette.wash, darkPalette.wash), base: s.LightDark(lightPalette.base, darkPalette.base),
 		raised: s.Palette.Surface, hover: s.Palette.SurfaceHover,
-		chosen: s.LightDark(l.chosen, d.chosen), border: s.Palette.Border,
+		chosen: s.LightDark(lightPalette.chosen, darkPalette.chosen), border: s.Palette.Border,
 		strong: s.Palette.BorderStrong, text: s.Palette.Text, muted: s.Palette.TextMuted,
-		subtle: s.LightDark(l.subtle, d.subtle), accent: s.Palette.Accent,
+		subtle: s.LightDark(lightPalette.subtle, darkPalette.subtle), accent: s.Palette.Accent,
 		danger: s.Palette.Danger, success: s.Palette.Success, warning: s.Palette.Warning,
 	}
-}()
+)
 
-func colors(t themeMode) palette {
-	if t == darkTheme {
-		return palette{s.Hex("#161615"), s.Hex("#1C1C1A"), s.Hex("#232320"), s.Hex("#2A2A27"), s.Hex("#30302C"), s.Hex("#2C2C29"), s.Hex("#3E3E39"), s.Hex("#EDECE8"), s.Hex("#9A9890"), s.Hex("#6E6C65"), s.Hex("#4C8DFF"), s.Hex("#EF5350"), s.Hex("#34D399"), s.Hex("#FBBF24")}
-	}
-	return palette{s.Hex("#F5F4F0"), s.Hex("#FFFFFF"), s.Hex("#FFFFFF"), s.Hex("#ECEAE4"), s.Hex("#E8E6DF"), s.Hex("#E6E4DE"), s.Hex("#D2CFC7"), s.Hex("#1C1B18"), s.Hex("#6F6D66"), s.Hex("#9E9B93"), s.Hex("#2F6FED"), s.Hex("#D9383A"), s.Hex("#1F9D55"), s.Hex("#D97706")}
-}
-func theme(t themeMode) *native.Theme {
-	p := colors(t)
-	var v *native.Theme
-	if t == darkTheme {
-		v = native.DarkTheme()
-	} else {
-		v = native.LightTheme()
+func theme(dark bool) *native.Theme {
+	p, v := lightPalette, native.LightTheme()
+	if dark {
+		p, v = darkPalette, native.DarkTheme()
 	}
 	v.Background = p.wash
 	v.Surface = p.raised

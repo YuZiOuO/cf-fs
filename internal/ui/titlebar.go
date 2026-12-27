@@ -19,7 +19,7 @@ func (a *App) titlebar() {
 			a.refresh()
 		}).Style(s.Width(26), s.Height(26))
 		native.DynamicOn(a.rev.Get, func(_ int) {
-			p := colors(a.theme)
+			p := liveColors
 			native.Row().Style(s.Align(s.Center), s.Gap(4), s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
 				inst, ok := a.instance()
 				if !ok {
