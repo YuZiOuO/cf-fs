@@ -136,9 +136,9 @@ program
       console.log("No managed instances found.");
       return;
     }
-    console.log("TAG\tURL\tCUSTOM_DOMAINS");
-    for (const { tag, url, customDomains } of instances) {
-      console.log(`${tag}\t${url}\t${customDomains.join(",")}`);
+    console.log("TAG\tVERSION\tURL\tCUSTOM_DOMAINS");
+    for (const { tag, version, url, customDomains } of instances) {
+      console.log(`${tag}\t${version}\t${url}\t${customDomains.join(",")}`);
     }
   });
 
@@ -481,7 +481,7 @@ program
       },
     });
     process.stdout.write(
-      `${JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token })}\n`,
+      `${JSON.stringify({ url: `http://127.0.0.1:${server.port}`, token, version: pkg.version })}\n`,
     );
     try {
       await Bun.stdin.stream().pipeTo(new WritableStream());

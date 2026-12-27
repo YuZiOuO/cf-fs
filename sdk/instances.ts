@@ -2,16 +2,19 @@ import type { ScriptUpdateParams } from "cloudflare/resources/workers/scripts";
 import { randomBytes } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { z } from "zod";
+import pkg from "../package.json" with { type: "json" };
 import { procedure, workerBundle, workerConfig, workerName } from "./context";
 
 const marker = "cf-fs-managed";
 const tagPrefix = "cf-fs-instance:";
+const versionPrefix = "cf-fs-version:";
 
 export const instanceSchema = z.object({
   tag: z.string(),
   worker: z.string(),
   url: z.string(),
   customDomains: z.array(z.string()),
+  version: z.string(),
 });
 
 export const instances = {
@@ -29,7 +32,11 @@ export const instances = {
         const tag = tags
           ?.find((value) => value.startsWith(tagPrefix))
           ?.slice(tagPrefix.length);
-        return tag && id === workerName(tag) ? [{ id, tag }] : [];
+        const version =
+          tags
+            ?.find((value) => value.startsWith(versionPrefix))
+            ?.slice(versionPrefix.length) ?? "";
+        return tag && id === workerName(tag) ? [{ id, tag, version }] : [];
       });
       if (managed.length === 0) return [];
 
@@ -41,12 +48,13 @@ export const instances = {
         domainBindings,
         ({ service }) => service,
       );
-      return managed.map(({ id, tag }) => ({
+      return managed.map(({ id, tag, version }) => ({
         tag,
         worker: id,
         url: `https://${id}.${subdomain}.workers.dev`,
         customDomains:
           domainsByWorker.get(id)?.map(({ hostname }) => hostname) ?? [],
+        version,
       }));
     }),
 
@@ -103,7 +111,7 @@ export const instances = {
           placement:
             workerConfig.placement as ScriptUpdateParams.Metadata["placement"],
           main_module: "index.js",
-          tags: [marker, `${tagPrefix}${tag}`],
+          tags: [marker, `${tagPrefix}${tag}`, `${versionPrefix}${pkg.version}`],
           bindings: [
             ...existingR2Bindings,
             {
@@ -153,6 +161,7 @@ export const instances = {
         customDomains: domainBindings
           .filter(({ service }) => service === worker)
           .map(({ hostname }) => hostname),
+        version: pkg.version,
       };
     }),
 

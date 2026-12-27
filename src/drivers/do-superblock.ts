@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Permission } from "unix-permissions";
 import type { Inode, SuperBlock } from "./interface";
 import { rethrow, ConflictError, InternalError } from "./errors";
+import { migrate } from "./migrations";
 import { createObjectStore, type ObjectStoreConfig } from "./object-store";
 
 const ROOT_INDEX = 0;
@@ -251,37 +252,7 @@ export class DurableObjectSuperBlockState extends DurableObject {
     super(ctx, env);
     void this.ctx.blockConcurrencyWhile(async () => {
       const { sql } = this.ctx.storage;
-      sql.exec(`
-        CREATE TABLE IF NOT EXISTS inodes (
-          idx INTEGER PRIMARY KEY AUTOINCREMENT,
-          uid INTEGER NOT NULL,
-          gid INTEGER NOT NULL,
-          kind TEXT NOT NULL,
-          size INTEGER NOT NULL,
-          permission TEXT NOT NULL,
-          accessTime INTEGER NOT NULL,
-          modifiedTime INTEGER NOT NULL,
-          xattrs TEXT NOT NULL,
-          namespace TEXT,
-          version INTEGER NOT NULL
-        )
-      `);
-      sql.exec(`
-        CREATE INDEX IF NOT EXISTS directories ON inodes(idx) WHERE kind = 'dir'
-      `);
-      sql.exec(`
-        CREATE TABLE IF NOT EXISTS multipart_uploads (
-          inode INTEGER PRIMARY KEY,
-          uploadId TEXT NOT NULL,
-          parts TEXT NOT NULL
-        )
-      `);
-      sql.exec(`
-        CREATE TABLE IF NOT EXISTS meta (
-          key TEXT PRIMARY KEY,
-          value TEXT NOT NULL
-        )
-      `);
+      migrate(this.ctx.storage);
       if (
         sql.exec(`SELECT idx FROM inodes WHERE idx = ?`, ROOT_INDEX).toArray()
           .length === 0
