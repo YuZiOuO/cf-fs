@@ -18,6 +18,9 @@
 
 ## 快速入门
 
+> [!TIP]
+> 不想折腾命令行？直接使用原生桌面端 [cf-fs-desktop](https://github.com/YuZiOuO/cf-fs-desktop)。
+
 请先安装 Bun，以下命令使用 `bunx`：
 
 ```bash

@@ -18,6 +18,9 @@ Free, high-bandwidth, and open-access—mount multiple object stores into a comp
 
 ## Quick start
 
+> [!TIP]
+> Prefer a GUI? Use the native desktop client [cf-fs-desktop](https://github.com/YuZiOuO/cf-fs-desktop) directly—no CLI setup needed.
+
 Install Bun first. The examples below use `bunx`:
 
 ```bash
