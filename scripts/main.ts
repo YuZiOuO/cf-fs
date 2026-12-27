@@ -386,26 +386,25 @@ program
             const { promise, resolve, reject } = Promise.withResolvers<{
               url: string | null;
             }>();
-            let sent = false;
-            void (async () => {
-              try {
-                await auth.login({
-                  onAuthorization: (url) => {
-                    sent = true;
-                    resolve({ url });
-                  },
-                });
-                await unlink(accountFile).catch(() => {});
-                rpcClient.context.clearInstanceCache();
-                if (!sent) resolve({ url: null });
-              } catch (err) {
-                if (sent) {
+            void auth
+              .login({
+                onAuthorization: (url) =>
+                  resolve(
+                    unlink(accountFile)
+                      .catch(() => {})
+                      .then(() => {
+                        rpcClient.context.clearInstanceCache();
+                        return { url };
+                      }),
+                  ),
+              })
+              .then(
+                () => resolve({ url: null }),
+                (err) => {
                   console.error(err);
-                  return;
-                }
-                reject(err);
-              }
-            })();
+                  reject(err);
+                },
+              );
             return promise;
           }),
         selectAccount: os
