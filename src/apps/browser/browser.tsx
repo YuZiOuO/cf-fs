@@ -1,5 +1,7 @@
 import { Fragment, render, useState } from "hono/jsx/dom";
 import { version } from "../../../package.json";
+import { MkdirButton, MoveButton, RemoveButton } from "./actions";
+import { AuthStatus } from "./auth";
 import { DownloadButton } from "./download";
 import { UploadForm } from "./upload";
 
@@ -20,21 +22,20 @@ function withToken(path: string) {
 
 function Browser({ initialEntries }: { initialEntries: Entry[] }) {
   const [entries, setEntries] = useState(initialEntries);
+  const reload = async () => {
+    setEntries(
+      (await (
+        await fetch(location.href, {
+          headers: { Accept: "application/json" },
+        })
+      ).json()) as Entry[],
+    );
+  };
   return (
     <>
       <h1>{title}</h1>
       <div id="browser">
-        <UploadForm
-          onUploaded={async () => {
-            setEntries(
-              (await (
-                await fetch(location.href, {
-                  headers: { Accept: "application/json" },
-                })
-              ).json()) as Entry[],
-            );
-          }}
-        />
+        <MkdirButton onDone={reload} /> | <UploadForm onUploaded={reload} />
         <hr />
         <pre>
           <a href={withToken("../")}>../</a>
@@ -70,7 +71,13 @@ function Browser({ initialEntries }: { initialEntries: Entry[] }) {
                     ? `${characters.slice(0, width - 3).join("")}..>`
                     : `${entry.name}${slash}`}
                 </a>
-                {`${" ".repeat(truncated ? 0 : width - characters.length - slash.length)} ${day}-${month}-${year} ${clock.slice(0, 5)} ${(entry.directory ? "-" : String(entry.size)).padStart(19)}`}
+                {`${" ".repeat(truncated ? 0 : width - characters.length - slash.length)} ${day}-${month}-${year} ${clock.slice(0, 5)} ${(entry.directory ? "-" : String(entry.size)).padStart(19)}  `}
+                <MoveButton name={entry.name} onDone={reload} />{" "}
+                <RemoveButton
+                  name={entry.name}
+                  directory={entry.directory}
+                  onDone={reload}
+                />
                 {"\n"}
               </Fragment>
             );
@@ -78,7 +85,9 @@ function Browser({ initialEntries }: { initialEntries: Entry[] }) {
         </pre>
       </div>
       <hr />
-      <footer>cf-fs v{version}</footer>
+      <footer>
+        cf-fs v{version} | <AuthStatus onLogin={reload} />
+      </footer>
     </>
   );
 }

@@ -162,6 +162,7 @@ export function UploadForm({
     <form
       id="upload"
       ref={form}
+      style={{ display: "inline" }}
       onSubmit={(event: Event) => {
         event.preventDefault();
         if (current.current) current.current.start();
