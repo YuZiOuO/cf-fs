@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const shellErrors = {
+export const bashErrors = {
   EACCES: { status: 403 },
   ENOENT: { status: 404 },
   EEXIST: { status: 409 },
@@ -11,39 +11,10 @@ export const shellErrors = {
   EBUSY: { status: 400 },
   EINVAL: { status: 400 },
   EIO: { status: 500 },
-  SHELL_ERROR: { status: 400 },
+  BASH_ERROR: { status: 400 },
 } as const;
 
-export const shellSchemas = {
-  su: {
-    input: z.object({
-      uid: z.int().min(0).max(0xfffffffe).default(0),
-      gid: z.int().min(0).max(0xfffffffe).default(0),
-      groups: z.array(z.int().min(0).max(0xfffffffe)).default([]),
-      ttl: z
-        .int()
-        .min(1)
-        .max(30 * 24 * 3600)
-        .default(900),
-    }),
-    output: z.object({
-      token: z.string(),
-      exp: z.number(),
-    }),
-  },
-  chown: {
-    input: z.object({
-      path: z.string().min(1),
-      uid: z.int().min(-1).max(0xfffffffe),
-      gid: z.int().min(-1).max(0xfffffffe),
-    }),
-  },
-  chmod: {
-    input: z.object({
-      path: z.string().min(1),
-      mode: z.int().min(0).max(0o777),
-    }),
-  },
+export const bashSchemas = {
   ls: {
     input: z.object({ path: z.string().min(1) }),
     output: z.array(
