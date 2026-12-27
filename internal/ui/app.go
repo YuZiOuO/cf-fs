@@ -23,6 +23,7 @@ type App struct {
 	ui              uiData
 	rev             *native.Signal[int]
 	transferRev     *native.Signal[int]
+	lang            *native.Signal[lang]
 	modal           *native.Signal[string]
 	folderOpen      *native.Signal[bool]
 	concurrencyOpen *native.Signal[bool]
@@ -55,6 +56,7 @@ type uiData struct {
 	SelectedFiles                      []string
 	Sort                               sortMode
 	Theme                              themeMode
+	Lang                               lang
 	SidebarCollapsed                   bool
 	Connection, AccountID, AccountName string
 }
@@ -98,7 +100,7 @@ func (d uiData) CurrentFiles() []backend.File {
 }
 
 func New(c *backend.Client) *App {
-	a := &App{client: c, busy: map[string]bool{}, done: map[string]bool{}, ui: uiData{Path: "/", Sort: sortByName, Theme: lightTheme, Connection: "Connecting"}}
+	a := &App{client: c, busy: map[string]bool{}, done: map[string]bool{}, ui: uiData{Path: "/", Sort: sortByName, Theme: lightTheme, Lang: detectLang(), Connection: "Connecting"}}
 	if instances := c.Instances(); len(instances) > 0 {
 		a.ui.SelectedInstance = instances[0].ID
 	}
@@ -357,6 +359,7 @@ func (a *App) View() {
 	a.winCtx = native.Current()
 	a.rev = native.NewSignal(0)
 	a.transferRev = native.NewSignal(0)
+	a.lang = native.NewSignal(a.snap().Lang)
 	a.modal = native.NewSignal("")
 	a.modalErr = native.NewSignal("")
 	a.folderOpen = native.NewSignal(false)
@@ -368,12 +371,14 @@ func (a *App) View() {
 	native.Current().SetThemes(theme(lightTheme), theme(darkTheme))
 	native.Current().SetTheme(theme(lightTheme))
 	a.bootstrap()
-	native.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
-		a.titlebar()
-		native.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() { a.sidebar(); a.files() })
-		a.transfers()
+	native.DynamicOn(a.lang.Get, func(_ lang) {
+		native.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
+			a.titlebar()
+			native.Row().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Stretch)).Children(func() { a.sidebar(); a.files() })
+			a.transfers()
+		})
+		a.modals()
 	})
-	a.modals()
 }
 func (a *App) titlebar() {
 	bar := native.Current().TitleBar()
@@ -381,17 +386,22 @@ func (a *App) titlebar() {
 		b := bar.Get()
 		return s.Of(s.Height(max(float32(38), b.Height)), s.Padding(0, max(float32(12), b.Right+8), 0, max(float32(12), b.Left+8)))
 	}), s.Align(s.Center), s.Gap(8), s.Background(s.Palette.Background), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
-		icon(iconPanel, "Toggle sidebar", func() {
+		icon(iconPanel, a.t("Toggle sidebar"), func() {
 			a.update(func(d *uiData) { d.SidebarCollapsed = !d.SidebarCollapsed })
 			a.refresh()
 		}).Style(s.Width(26), s.Height(26))
 		a.breadcrumb()
+		langLabel := "中"
+		if a.snap().Lang == langZH {
+			langLabel = "EN"
+		}
+		native.Button(langLabel).Tooltip(a.t("Switch language")).Style(s.Height(24), s.Padding(0, 7), s.Radius(6), s.FontSize(11), s.FontWeight(s.Medium), s.BorderWidth(0), s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).OnClick(a.toggleLang)
 		native.DynamicOn(a.rev.Get, func(_ int) {
 			d := a.snap()
 			switch d.Connection {
 			case "Connected":
 				accountOpen := native.NewSignal(false)
-				cloudBtn := icon(iconCloud, "Cloudflare account", func() { accountOpen.Set(!accountOpen.Peek()) }).Style(s.TextColor(s.Palette.Success))
+				cloudBtn := icon(iconCloud, a.t("Cloudflare account"), func() { accountOpen.Set(!accountOpen.Peek()) }).Style(s.TextColor(s.Palette.Success))
 				native.Popover(cloudBtn, accountOpen, func(panel native.Element) {
 					panel.Style(s.Width(220), s.Padding(12), s.Gap(8), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.12)}), popoverMotion(-4))
 					native.Column().Style(s.Gap(2)).Children(func() {
@@ -402,18 +412,18 @@ func (a *App) titlebar() {
 						native.Text(title).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.MaxLines(1))
 						native.Text(d.AccountID).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted), s.MaxLines(1))
 					})
-					a.actionButton(false, "accounts", "Switch account", func() {
+					a.actionButton(false, "accounts", a.t("Switch account"), func() {
 						accountOpen.Set(false)
 						a.loadAccounts(false)
 					}, s.Width(s.Fill), s.Height(28), s.FontSize(12))
-					a.actionButton(false, "signout", "Log out", func() {
+					a.actionButton(false, "signout", a.t("Log out"), func() {
 						a.signOut(func() { accountOpen.Set(false) })
 					}, s.Width(s.Fill), s.Height(28), s.FontSize(12), s.TextColor(s.Palette.Danger))
 				}, native.Placement{Side: native.SideBottom, Align: s.End})
 			case "Connecting":
-				native.Spinner().Label("Connecting").Tooltip("Connecting...").Style(s.Width(14), s.Height(14))
+				native.Spinner().Label(a.t("Connecting")).Tooltip(a.t("Connecting...")).Style(s.Width(14), s.Height(14))
 			default:
-				icon(iconCloudOff, "Sign in to Cloudflare", a.signIn)
+				icon(iconCloudOff, a.t("Sign in to Cloudflare"), a.signIn)
 			}
 		})
 	})
@@ -442,7 +452,7 @@ func (a *App) breadcrumb() {
 func (a *App) navigate(p string) {
 	p = backend.CleanPath(p)
 	if !a.client.HasDir(a.snap().SelectedInstance, p) {
-		a.showError("folder not found")
+		a.showError(a.t("folder not found"))
 		return
 	}
 	a.update(func(d *uiData) { d.Path, d.SelectedFiles = p, nil })
@@ -493,7 +503,7 @@ func (a *App) signIn() {
 			}
 			err = statusErr
 			if err == nil {
-				err = errors.New("sign in is not complete")
+				err = errors.New(a.t("sign in is not complete"))
 			}
 		} else if err == nil {
 			err = mygo.Shell.OpenExternal(url)
@@ -519,7 +529,7 @@ func (a *App) signIn() {
 						return
 					}
 					a.update(func(d *uiData) { d.Connection = "Sign in" })
-					a.showError("Sign in timed out")
+					a.showError(a.t("Sign in timed out"))
 				})
 				return
 			case <-ticker.C:
@@ -557,7 +567,7 @@ func (a *App) loadAccounts(autoSelect bool) {
 				return
 			}
 			if len(accounts) == 0 {
-				a.showError("No Cloudflare accounts found")
+				a.showError(a.t("No Cloudflare accounts found"))
 				return
 			}
 			if autoSelect && len(accounts) == 1 {
@@ -608,7 +618,7 @@ func (a *App) handleRemoteError(err error) {
 			d.SelectedInstance, d.Path, d.SelectedFiles = "", "/", nil
 		})
 		a.close()
-		a.showError("Session expired. Sign in again.")
+		a.showError(a.t("Session expired. Sign in again."))
 		a.refresh()
 		return
 	}

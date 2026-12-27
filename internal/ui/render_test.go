@@ -1,11 +1,16 @@
 package ui
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"cf-fs-desktop/internal/backend"
@@ -79,6 +84,84 @@ func TestRenderViews(t *testing.T) {
 		a.View()
 		a.pop.Set(true)
 	})
+	saveShot(t, "zh_light", func() {
+		a := newRenderApp(t)
+		a.update(func(d *uiData) { d.Lang = langZH })
+		a.View()
+	})
+	saveShot(t, "zh_share_modal", func() {
+		a := newRenderApp(t)
+		a.update(func(d *uiData) { d.Lang = langZH })
+		a.View()
+		a.target = "/README.md"
+		a.show("shareone")
+	})
+}
+
+func TestI18nCompleteness(t *testing.T) {
+	fset := token.NewFileSet()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := map[string]bool{
+		"Connected": true, "Connecting": true, "Sign in": true,
+		"Name": true, "Size": true, "Modified": true, "Custom": true,
+		"TAG": true, "USERNAME": true, "PASSWORD": true,
+		"MOUNT PATH": true, "BUCKET NAME": true, "ENDPOINT": true, "BUCKET": true, "REGION": true,
+		"WORKER URL": true, "CUSTOM DOMAIN": true,
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "i18n.go" {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "t" {
+				return true
+			}
+			lit, ok := call.Args[0].(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			key, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return true
+			}
+			used[key] = true
+			if zhMessages[key] == "" {
+				t.Errorf("%s: missing zh translation for %q", name, key)
+			}
+			return true
+		})
+	}
+	for key := range zhMessages {
+		if !used[key] {
+			t.Errorf("i18n.go: unused zh translation key %q", key)
+		}
+	}
+
+	a := newRenderApp(t)
+	a.update(func(d *uiData) { d.Lang = langEN })
+	if got := a.t("Share"); got != "Share" {
+		t.Fatalf("en translation: got %q", got)
+	}
+	a.toggleLang()
+	if got := a.t("Share"); got != "分享" {
+		t.Fatalf("zh translation: got %q", got)
+	}
+	if got := a.t("%d items", 3); got != "3 个项目" {
+		t.Fatalf("zh format: got %q", got)
+	}
 }
 
 func newRenderApp(t *testing.T) *App {

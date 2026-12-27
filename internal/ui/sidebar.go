@@ -29,14 +29,14 @@ func (a *App) sidebar() {
 		})
 		native.Show(func() bool { a.rev.Get(); return a.snap().SidebarCollapsed }, func() {
 			native.Column().Style(s.Padding(6, 0), s.Align(s.Center), s.Justify(s.Center), s.Gap(4), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
-				icon(iconPlus, "Deploy new instance", func() { a.show("deploy") })
-				icon(iconTheme, "Toggle theme", a.toggleTheme)
+				icon(iconPlus, a.t("Deploy new instance"), func() { a.show("deploy") })
+				icon(iconTheme, a.t("Toggle theme"), a.toggleTheme)
 				a.concurrencyButton(native.Placement{Side: native.SideRight, Align: s.End})
 			})
 		}, func() {
 			native.Row().Style(s.Height(40), s.Padding(0, 8), s.Align(s.Center), s.Gap(4), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
-				icon(iconPlus, "Deploy new instance", func() { a.show("deploy") })
-				icon(iconTheme, "Toggle theme", a.toggleTheme)
+				icon(iconPlus, a.t("Deploy new instance"), func() { a.show("deploy") })
+				icon(iconTheme, a.t("Toggle theme"), a.toggleTheme)
 				a.concurrencyButton(native.Placement{Side: native.SideTop, Align: s.Start})
 				native.Box().Style(s.Grow(1))
 				native.Text(func() string {
@@ -48,7 +48,7 @@ func (a *App) sidebar() {
 						}
 						return d.AccountID
 					}
-					return d.Connection
+					return a.t(d.Connection)
 				}).Style(s.FontSize(11), s.TextColor(liveColors.subtle))
 			})
 		})
@@ -125,9 +125,9 @@ func (a *App) instanceRow(inst *native.Store[backend.Instance]) {
 							return v.Domains[0].Hostname
 						}
 						if len(v.Mounts) == 1 {
-							return "1 mount"
+							return a.t("1 mount")
 						}
-						return fmt.Sprintf("%d mounts", len(v.Mounts))
+						return a.t("%d mounts", len(v.Mounts))
 					}).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				})
 			})
@@ -138,25 +138,30 @@ func (a *App) instanceRow(inst *native.Store[backend.Instance]) {
 			return inst.Get().ID == d.SelectedInstance && !d.SidebarCollapsed
 		}, func() {
 			native.Row().Style(s.Padding(2, 0, 3, 0), s.Justify(s.Center), s.Gap(3), s.Enter(s.Opacity(0), s.Y(-4)), s.Exit(s.Opacity(0), s.Y(-4)), native.Animate(&native.Transition{Opacity: true, Pose: true, Animation: native.Animation{Duration: 140 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
-				icon(iconDatabase, "Mounts", func() { a.show("mounts") })
-				icon(iconGlobe, "Domains & mTLS", func() { a.show("domains") })
-				icon(iconLink, "Access Info", func() { a.show("access") })
-				icon(iconArrowUpCircle, "Update instance", func() { a.show("update") })
-				icon(iconTrash, "Destroy instance", func() { a.show("destroy") }).Style(s.TextColor(s.Palette.Danger))
+				icon(iconDatabase, a.t("Mounts"), func() { a.show("mounts") })
+				icon(iconGlobe, a.t("Domains & mTLS"), func() { a.show("domains") })
+				icon(iconLink, a.t("Access Info"), func() { a.show("access") })
+				native.Box().Style(s.Position(s.Relative)).Children(func() {
+					icon(iconArrowUpCircle, a.t("Update instance"), func() { a.show("update") })
+					native.Show(func() bool { return a.client.Version != "" && inst.Get().Version != a.client.Version }, func() {
+						native.Box().Style(s.Position(s.Absolute), s.Top(-1), s.Right(1), s.Width(6), s.Height(6), s.Radius(3), s.Background(s.Palette.Accent))
+					})
+				})
+				icon(iconTrash, a.t("Destroy instance"), func() { a.show("destroy") }).Style(s.TextColor(s.Palette.Danger))
 			})
 		})
 	})
 }
 
 func (a *App) concurrencyButton(place native.Placement) {
-	btn := icon(iconSliders, "Max concurrent transfers", func() { a.concurrencyOpen.Set(!a.concurrencyOpen.Peek()) })
+	btn := icon(iconSliders, a.t("Max concurrent transfers"), func() { a.concurrencyOpen.Set(!a.concurrencyOpen.Peek()) })
 	native.Popover(btn, a.concurrencyOpen, func(panel native.Element) {
 		panel.Style(s.Width(200), s.Padding(12), s.Gap(8), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.12)}), popoverMotion(4))
 		native.Row().Style(s.Align(s.Center)).Children(func() {
-			native.Text("Max transfers").Style(s.Grow(1), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+			native.Text(a.t("Max transfers")).Style(s.Grow(1), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
 			native.Text(func() string { return fmt.Sprintf("%d", int(math.Round(a.concurrency.Get()))) }).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
 		})
-		native.StepSlider(a.concurrency, 1, 8, 1).Label("Max concurrent transfers").Style(s.Width(s.Fill))
+		native.StepSlider(a.concurrency, 1, 8, 1).Label(a.t("Max concurrent transfers")).Style(s.Width(s.Fill))
 	}, place)
 }
 
