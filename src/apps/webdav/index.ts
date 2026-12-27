@@ -46,9 +46,15 @@ const bridge = httpServerHandler(
 
 export default new Hono<{
   Variables: { fs: VirtualFileSystem; cred: Cred };
-}>().all("*", (c) =>
-  streams.run(
-    { fs: c.get("fs"), user: String(c.get("cred").uid), input: c.req.raw.body },
+}>().all("*", (c) => {
+  const cred = c.get("cred");
+  if (cred.uid === 65534 && cred.gid === 65534 && !cred.groups?.length)
+    return new Response("Unauthorized", {
+      status: 401,
+      headers: { "WWW-Authenticate": 'Basic realm="WebDAV"' },
+    });
+  return streams.run(
+    { fs: c.get("fs"), user: String(cred.uid), input: c.req.raw.body },
     async () => {
       const url = new URL(c.req.url);
       const headers = new Headers(c.req.raw.headers);
@@ -64,16 +70,8 @@ export default new Hono<{
         env,
         c.executionCtx as ExecutionContext,
       );
-      if (response.status === 403 && c.get("cred").uid === 65534) {
-        const resHeaders = new Headers(response.headers);
-        resHeaders.set("WWW-Authenticate", 'Basic realm="WebDAV"');
-        return new Response("Unauthorized", {
-          status: 401,
-          headers: resHeaders,
-        });
-      }
       const state = streams.getStore()!;
       return state.output ? new Response(state.output, response) : response;
     },
-  ),
-);
+  );
+});

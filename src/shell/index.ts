@@ -45,13 +45,13 @@ export async function mkdir(
   options?: { recursive?: boolean },
 ) {
   if (!options?.recursive) {
-    await fs.userOperations.mkdir(path, "rwx------");
+    await fs.userOperations.mkdir(path, "rwxr-xr-x");
     return;
   }
   const parts = resolve("/", path).split("/").filter(Boolean);
   for (let i = 1; i <= parts.length; i++)
     await fs.userOperations
-      .mkdir(`/${parts.slice(0, i).join("/")}`, "rwx------")
+      .mkdir(`/${parts.slice(0, i).join("/")}`, "rwxr-xr-x")
       .catch((e) => {
         if (!(e instanceof EEXIST)) throw e;
       });
@@ -79,7 +79,7 @@ export async function touch(fs: VirtualFileSystem, path: string) {
     if (!(err instanceof ENOENT)) throw err;
     await fs.userOperations.pwrite(path, new Blob().stream(), 0, {
       flags: constants.O_CREAT,
-      mode: "rw-------",
+      mode: "rw-r-----",
     });
   }
 }

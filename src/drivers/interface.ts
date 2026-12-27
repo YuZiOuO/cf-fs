@@ -14,6 +14,7 @@ export type InodeBase = {
   inodeOperations: {
     getXAttr(key: string): string | null;
     setXAttr(key: string, value: string): boolean;
+    deleteXAttr(key: string): boolean;
     listXAttr(): Map<string, string>;
   };
 };

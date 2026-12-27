@@ -13,31 +13,62 @@ import { createHash } from "node:crypto";
 import { downloadFile } from "ipull";
 import { Upload } from "tus-js-client";
 import { z } from "zod";
-import type { router as shellRouter } from "../src/apps/shell";
-import { shellErrors, shellSchemas } from "../src/apps/shell/schema";
+import type { router as shareRouter } from "../src/apps/share";
+import { shareErrors, shareSchemas } from "../src/apps/share/schema";
+import type { router as bashRouter } from "../src/apps/bash";
+import { bashErrors, bashSchemas } from "../src/apps/bash/schema";
 import type { UploadAppType } from "../src/apps/upload";
 import * as vPath from "../src/vPath";
 import { procedure, workerConfig, type Context } from "./context";
 
 const chunkSize = 16 * 1024 * 1024;
 const maxParallelUploads = 6;
-const shellProcedure = procedure.errors({
+const bashProcedure = procedure.errors({
   UPSTREAM_FAILED: { status: 502 },
-  ...shellErrors,
+  ...bashErrors,
 });
 
-async function shellCall(ctx: Context, instanceTag: string) {
+const shareProcedure = procedure.errors({
+  UPSTREAM_FAILED: { status: 502 },
+  ...shareErrors,
+});
+
+async function bashCall(ctx: Context, instanceTag: string) {
   const [{ baseUrl }, { token }] = await Promise.all([
     ctx.getInstance(instanceTag),
     ctx.options.auth(),
   ]);
-  return createORPCClient<RouterClient<typeof shellRouter>>(
+  return createORPCClient<RouterClient<typeof bashRouter>>(
     new RPCLink({
-      url: `${baseUrl}/__cf_fs/shell`,
+      url: `${baseUrl}/__cf_fs/bash`,
       headers: () => ({ Authorization: `Bearer ${token}` }),
       interceptors: [
         onError((cause) => {
-          if (cause instanceof ORPCError && cause.code in shellErrors) return;
+          if (cause instanceof ORPCError && cause.code in bashErrors) return;
+          throw new ORPCError("UPSTREAM_FAILED", {
+            status: 502,
+            defined: true,
+            message: Error.isError(cause) ? cause.message : String(cause),
+            cause,
+          });
+        }),
+      ],
+    }),
+  );
+}
+
+async function shareCall(ctx: Context, instanceTag: string) {
+  const [{ baseUrl }, { token }] = await Promise.all([
+    ctx.getInstance(instanceTag),
+    ctx.options.auth(),
+  ]);
+  return createORPCClient<RouterClient<typeof shareRouter>>(
+    new RPCLink({
+      url: `${baseUrl}/__cf_fs/share`,
+      headers: () => ({ Authorization: `Bearer ${token}` }),
+      interceptors: [
+        onError((cause) => {
+          if (cause instanceof ORPCError && cause.code in shareErrors) return;
           throw new ORPCError("UPSTREAM_FAILED", {
             status: 502,
             defined: true,
@@ -51,61 +82,43 @@ async function shellCall(ctx: Context, instanceTag: string) {
 }
 
 export const shell = {
-  ls: shellProcedure
-    .input(shellSchemas.ls.input.extend({ tag: z.string().min(1) }))
-    .output(shellSchemas.ls.output)
+  ls: bashProcedure
+    .input(bashSchemas.ls.input.extend({ tag: z.string().min(1) }))
+    .output(bashSchemas.ls.output)
     .handler(async ({ context, input: { tag, ...args } }) =>
-      (await shellCall(context, tag)).ls(args),
+      (await bashCall(context, tag)).ls(args),
     ),
-  mkdir: shellProcedure
-    .input(shellSchemas.mkdir.input.extend({ tag: z.string().min(1) }))
+  mkdir: bashProcedure
+    .input(bashSchemas.mkdir.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
-      await (await shellCall(context, tag)).mkdir(args);
+      await (await bashCall(context, tag)).mkdir(args);
     }),
-  chmod: shellProcedure
-    .input(shellSchemas.chmod.input.extend({ tag: z.string().min(1) }))
+  touch: bashProcedure
+    .input(bashSchemas.touch.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
-      await (await shellCall(context, tag)).chmod(args);
+      await (await bashCall(context, tag)).touch(args);
     }),
-  chown: shellProcedure
-    .input(shellSchemas.chown.input.extend({ tag: z.string().min(1) }))
+  cp: bashProcedure
+    .input(bashSchemas.cp.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
-      await (await shellCall(context, tag)).chown(args);
+      await (await bashCall(context, tag)).cp(args);
     }),
-  su: shellProcedure
-    .input(shellSchemas.su.input.extend({ tag: z.string().min(1) }))
-    .output(shellSchemas.su.output)
-    .handler(async ({ context, input: { tag, ...args } }) =>
-      (await shellCall(context, tag)).su(args),
-    ),
-  touch: shellProcedure
-    .input(shellSchemas.touch.input.extend({ tag: z.string().min(1) }))
+  rm: bashProcedure
+    .input(bashSchemas.rm.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
-      await (await shellCall(context, tag)).touch(args);
+      await (await bashCall(context, tag)).rm(args);
     }),
-  cp: shellProcedure
-    .input(shellSchemas.cp.input.extend({ tag: z.string().min(1) }))
+  mv: bashProcedure
+    .input(bashSchemas.mv.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
-      await (await shellCall(context, tag)).cp(args);
+      await (await bashCall(context, tag)).mv(args);
     }),
-  rm: shellProcedure
-    .input(shellSchemas.rm.input.extend({ tag: z.string().min(1) }))
-    .output(z.void())
-    .handler(async ({ context, input: { tag, ...args } }) => {
-      await (await shellCall(context, tag)).rm(args);
-    }),
-  mv: shellProcedure
-    .input(shellSchemas.mv.input.extend({ tag: z.string().min(1) }))
-    .output(z.void())
-    .handler(async ({ context, input: { tag, ...args } }) => {
-      await (await shellCall(context, tag)).mv(args);
-    }),
-  findmnt: shellProcedure
+  findmnt: bashProcedure
     .input(z.object({ tag: z.string().min(1) }))
     .output(
       z.array(
@@ -116,7 +129,7 @@ export const shell = {
             binding: z.string(),
             bucket: z.string(),
           }),
-          shellSchemas.mount.config.s3
+          bashSchemas.mount.config.s3
             .omit({ accessKeyId: true, accessKeySecret: true })
             .extend({ path: z.string() }),
         ]),
@@ -132,7 +145,7 @@ export const shell = {
           worker,
           account,
         ),
-        (await shellCall(context, input.tag)).findmnt(),
+        (await bashCall(context, input.tag)).findmnt(),
       ]);
       const r2Buckets = new Map(
         bindings.flatMap((binding) =>
@@ -159,7 +172,7 @@ export const shell = {
             },
       );
     }),
-  mount: shellProcedure
+  mount: bashProcedure
     .errors({
       INVALID_BUCKET_NAME: { status: 400 },
     })
@@ -171,7 +184,7 @@ export const shell = {
           type: z.literal("r2"),
           name: z.string().min(1).optional(),
         }),
-        shellSchemas.mount.config.s3.extend({
+        bashSchemas.mount.config.s3.extend({
           tag: z.string().min(1),
           path: z.string().min(1),
         }),
@@ -185,7 +198,7 @@ export const shell = {
           binding: z.string(),
           bucket: z.string(),
         }),
-        shellSchemas.mount.config.s3
+        bashSchemas.mount.config.s3
           .omit({ accessKeyId: true, accessKeySecret: true })
           .extend({ path: z.string() }),
       ]),
@@ -193,7 +206,7 @@ export const shell = {
     .handler(async ({ context, input, errors }) => {
       const { cloudflare, account } = await context.cf();
       const { worker } = await context.getInstance(input.tag);
-      const api = await shellCall(context, input.tag);
+      const api = await bashCall(context, input.tag);
 
       if (input.type === "r2") {
         const { bindings = [] } =
@@ -275,13 +288,13 @@ export const shell = {
         ...(input.region ? { region: input.region } : {}),
       };
     }),
-  umount: shellProcedure
-    .input(shellSchemas.umount.input.extend({ tag: z.string().min(1) }))
+  umount: bashProcedure
+    .input(bashSchemas.umount.input.extend({ tag: z.string().min(1) }))
     .output(z.void())
     .handler(async ({ context, input: { tag, ...args } }) => {
-      await (await shellCall(context, tag)).umount(args);
+      await (await bashCall(context, tag)).umount(args);
     }),
-  upload: shellProcedure
+  upload: bashProcedure
     .errors({ BAD_REQUEST: { status: 400 } })
     .input(
       z.object({
@@ -444,7 +457,7 @@ export const shell = {
       }
       await task;
     }),
-  download: shellProcedure
+  download: bashProcedure
     .input(
       z.object({
         tag: z.string().min(1),
@@ -496,4 +509,18 @@ export const shell = {
       }
       await task;
     }),
+  share: {
+    create: shareProcedure
+      .input(shareSchemas.create.input.extend({ tag: z.string().min(1) }))
+      .output(shareSchemas.create.output)
+      .handler(async ({ context, input: { tag, ...args } }) =>
+        (await shareCall(context, tag)).create(args),
+      ),
+    list: shareProcedure
+      .input(z.object({ tag: z.string().min(1) }))
+      .output(shareSchemas.list.output)
+      .handler(async ({ context, input }) =>
+        (await shareCall(context, input.tag)).list(),
+      ),
+  },
 };

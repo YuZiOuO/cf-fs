@@ -206,7 +206,7 @@ class VfsResource implements Resource {
         (this.adapter.requestBody ??
           Readable.toWeb(input)) as unknown as ReadableStream<Uint8Array>,
         size,
-        { flags: constants.O_CREAT | constants.O_TRUNC, mode: "rw-------" },
+        { flags: constants.O_CREAT | constants.O_TRUNC, mode: "rw-r-----" },
       )
       .catch((err) => {
         if (err instanceof ENOENT || err instanceof ENOTDIR)
@@ -222,13 +222,13 @@ class VfsResource implements Resource {
   async create() {
     try {
       if (this.collection)
-        await this.fs.userOperations.mkdir(this.path, "rwx------");
+        await this.fs.userOperations.mkdir(this.path, "rwxr-xr-x");
       else
         await this.fs.userOperations.pwrite(
           this.path,
           new Response().body as ReadableStream<Uint8Array>,
           0,
-          { flags: constants.O_CREAT | constants.O_TRUNC, mode: "rw-------" },
+          { flags: constants.O_CREAT | constants.O_TRUNC, mode: "rw-r-----" },
         );
     } catch (err) {
       if (err instanceof ENOENT || err instanceof ENOTDIR)
