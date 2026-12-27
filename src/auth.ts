@@ -19,7 +19,7 @@ function createTokenAuth(): MiddlewareHandler<AuthEnv> {
     ttl: 300_000,
     fetchMethod: async (_key, _stale, { context: token }) => {
       const res = await fetch(
-        `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}`,
+        `https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/workers/scripts`,
         { headers: { Authorization: `Bearer ${token}` } },
       );
       await res.body?.cancel();
