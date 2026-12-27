@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) bootstrap() {
-	if a.connection == "Connected" {
+	if a.connection.Peek() == "Connected" {
 		return
 	}
 	session := a.session
@@ -23,22 +23,21 @@ func (a *App) bootstrap() {
 		if errors.Is(err, backend.ErrUnauthorized) {
 			authenticated, account = false, backend.Account{}
 		}
-		mygo.RunOnMain(func() {
+		a.winCtx.Post(func() {
 			if a.session != session {
 				return
 			}
-			a.connection = "Sign in"
-			if authenticated {
-				a.connection = "Connected"
-			}
 			a.account = account
+			if authenticated {
+				a.connection.Set("Connected")
+			} else {
+				a.connection.Set("Sign in")
+			}
 			if len(instances) > 0 {
 				a.setInstances(instances)
 			}
 			if err != nil {
 				a.handleRemoteError(err)
-			} else {
-				a.refresh()
 			}
 			if authenticated {
 				if account.ID == "" {
@@ -52,12 +51,11 @@ func (a *App) bootstrap() {
 }
 
 func (a *App) signIn() {
-	a.connection = "Connecting"
-	a.refresh()
+	a.connection.Set("Connecting")
 	session := a.session
 	go func() {
 		complete := func(account backend.Account, instances []backend.Instance, err error) {
-			mygo.RunOnMain(func() {
+			a.winCtx.Post(func() {
 				if a.session != session {
 					return
 				}
@@ -65,7 +63,8 @@ func (a *App) signIn() {
 					a.handleRemoteError(err)
 					return
 				}
-				a.connection, a.account = "Connected", account
+				a.account = account
+				a.connection.Set("Connected")
 				if len(instances) > 0 {
 					a.setInstances(instances)
 				}
@@ -98,11 +97,11 @@ func (a *App) signIn() {
 			err = mygo.Shell.OpenExternal(url)
 		}
 		if err != nil {
-			mygo.RunOnMain(func() {
+			a.winCtx.Post(func() {
 				if a.session != session {
 					return
 				}
-				a.connection = "Sign in"
+				a.connection.Set("Sign in")
 				a.handleRemoteError(err)
 			})
 			return
@@ -113,18 +112,18 @@ func (a *App) signIn() {
 		for {
 			select {
 			case <-deadline:
-				mygo.RunOnMain(func() {
+				a.winCtx.Post(func() {
 					if a.session != session {
 						return
 					}
-					a.connection = "Sign in"
+					a.connection.Set("Sign in")
 					a.showError(a.t("Sign in timed out"))
 				})
 				return
 			case <-ticker.C:
 				connected, account, err := a.client.AuthStatus()
 				if errors.Is(err, backend.ErrUnauthorized) {
-					mygo.RunOnMain(func() {
+					a.winCtx.Post(func() {
 						if a.session == session {
 							a.handleRemoteError(err)
 						}
@@ -184,8 +183,13 @@ func (a *App) selectAccount(account backend.Account) {
 		if a.session != session {
 			return
 		}
-		a.connection, a.account = "Connected", account
-		a.instances, a.selectedInstance, a.path, a.entries, a.selectedFiles = nil, "", "/", nil, nil
+		a.account = account
+		a.connection.Set("Connected")
+		a.instances.Set(nil)
+		a.selectedInstance.Set("")
+		a.path.Set("/")
+		a.entries.Set(nil)
+		a.selectedFiles.Clear()
 		a.setInstances(instances)
 		a.show("")
 		a.loadSelected()
@@ -200,22 +204,30 @@ func (a *App) signOut(onClose func()) {
 		if onClose != nil {
 			onClose()
 		}
-		a.connection, a.account = "Sign in", backend.Account{}
-		a.instances, a.selectedInstance, a.path, a.entries, a.selectedFiles = nil, "", "/", nil, nil
+		a.account = backend.Account{}
+		a.connection.Set("Sign in")
+		a.instances.Set(nil)
+		a.selectedInstance.Set("")
+		a.path.Set("/")
+		a.entries.Set(nil)
+		a.selectedFiles.Clear()
 	})
 }
 
 func (a *App) handleRemoteError(err error) {
 	if errors.Is(err, backend.ErrUnauthorized) {
 		a.session++
-		clear(a.actions)
-		a.connection, a.account = "Sign in", backend.Account{}
-		a.instances, a.selectedInstance, a.path, a.entries, a.selectedFiles = nil, "", "/", nil, nil
+		a.busy.Clear()
+		a.account = backend.Account{}
+		a.connection.Set("Sign in")
+		a.instances.Set(nil)
+		a.selectedInstance.Set("")
+		a.path.Set("/")
+		a.entries.Set(nil)
+		a.selectedFiles.Clear()
 		a.show("")
 		a.showError(a.t("Session expired. Sign in again."))
-		a.refresh()
 		return
 	}
 	a.showError(err.Error())
-	a.refresh()
 }

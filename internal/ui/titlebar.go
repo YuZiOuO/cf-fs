@@ -15,30 +15,32 @@ func (a *App) titlebar() {
 		return s.Of(s.Height(max(float32(38), b.Height)), s.Padding(0, max(float32(12), b.Right+8), 0, max(float32(12), b.Left+8)))
 	}), s.Align(s.Center), s.Gap(8), s.Background(s.Palette.Background), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
 		icon(iconPanel, a.t("Toggle sidebar"), func() {
-			a.sidebarCollapsed = !a.sidebarCollapsed
-			a.refresh()
+			a.sidebarCollapsed.Set(!a.sidebarCollapsed.Peek())
 		}).Style(s.Width(26), s.Height(26))
-		native.DynamicOn(a.rev.Get, func(_ int) {
+		native.Dynamic(func() {
+			tag := a.selectedInstance.Get()
+			curPath := a.path.Get()
 			p := liveColors
 			native.Row().Style(s.Align(s.Center), s.Gap(4), s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)).Children(func() {
-				inst, ok := a.instance()
-				if !ok {
+				if tag == "" {
 					return
 				}
 				crumb := []s.Attr{s.FontSize(12), s.Background(s.RGBA(0, 0, 0, 0)), s.BorderWidth(0), s.Padding(2, 6), s.Radius(5), s.Hover(s.Background(s.Palette.SurfaceHover))}
-				native.Button(inst.Tag).Style(append(crumb, s.TextColor(p.text))...).OnClick(func() {
-					a.path, a.entries, a.selectedFiles = "/", nil, nil
-					a.refresh()
+				native.Button(tag).Style(append(crumb, s.TextColor(p.text))...).OnClick(func() {
+					a.path.Set("/")
+					a.entries.Set(nil)
+					a.selectedFiles.Clear()
 					a.loadSelected()
 				})
 				part := ""
-				for _, segment := range strings.FieldsFunc(a.path, func(r rune) bool { return r == '/' }) {
+				for _, segment := range strings.FieldsFunc(curPath, func(r rune) bool { return r == '/' }) {
 					part += "/" + segment
 					dest := part
 					native.Text("/").Style(s.TextColor(p.subtle))
 					native.Button(segment).Style(append(crumb, s.TextColor(p.muted))...).OnClick(func() {
-						a.path, a.entries, a.selectedFiles = dest, nil, nil
-						a.refresh()
+						a.path.Set(dest)
+						a.entries.Set(nil)
+						a.selectedFiles.Clear()
 						a.loadSelected()
 					})
 				}
@@ -49,8 +51,8 @@ func (a *App) titlebar() {
 			langLabel = "EN"
 		}
 		native.Button(langLabel).Tooltip(a.t("Switch language")).Style(s.Height(24), s.Padding(0, 7), s.Radius(6), s.FontSize(11), s.FontWeight(s.Medium), s.BorderWidth(0), s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text))).OnClick(a.toggleLang)
-		native.DynamicOn(a.rev.Get, func(_ int) {
-			switch a.connection {
+		native.DynamicOn(a.connection.Get, func(conn string) {
+			switch conn {
 			case "Connected":
 				accountOpen := native.NewSignal(false)
 				cloudBtn := icon(iconCloud, a.t("Cloudflare account"), func() { accountOpen.Set(!accountOpen.Peek()) }).Style(s.TextColor(s.Palette.Success))

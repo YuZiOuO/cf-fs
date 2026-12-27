@@ -3,11 +3,11 @@ package ui
 import (
 	"errors"
 	"math"
+	"slices"
 	"time"
 
 	"cf-fs-desktop/internal/backend"
 
-	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	native "github.com/egoist/mygo/ui"
 )
@@ -17,21 +17,20 @@ type App struct {
 	tx     *backend.Transfers
 	winCtx *native.Context
 
-	connection string
+	connection *native.Signal[string]
 	account    backend.Account
 	accounts   []backend.Account
 	session    int64
 
-	instances        []backend.Instance
-	entries          []backend.File
-	selectedInstance string
-	path             string
-	selectedFiles    []string
-	sort             sortMode
+	instances        *native.Store[[]backend.Instance]
+	entries          *native.Store[[]backend.File]
+	selectedInstance *native.Signal[string]
+	path             *native.Signal[string]
+	selectedFiles    *native.Set[string]
+	sort             *native.Signal[sortMode]
 
 	dark             bool
-	sidebarCollapsed bool
-	rev              *native.Signal[int]
+	sidebarCollapsed *native.Signal[bool]
 	transferRev      *native.Signal[int]
 	lang             *native.Signal[lang]
 	modal            *native.Signal[string]
@@ -40,7 +39,8 @@ type App struct {
 	concurrency      *native.Signal[float64]
 	pop              *native.Signal[bool]
 	loading          *native.Signal[int]
-	actions          map[string]string
+	busy             *native.Set[string]
+	done             *native.Set[string]
 }
 
 type sortMode string
@@ -53,30 +53,36 @@ const (
 
 func New(c *backend.Client) *App {
 	a := &App{
-		client:      c,
-		path:        "/",
-		sort:        sortByName,
-		connection:  "Connecting",
-		rev:         native.NewSignal(0),
-		transferRev: native.NewSignal(0),
-		lang:        native.NewSignal(defaultLang),
-		modal:       native.NewSignal(""),
-		modalErr:    native.NewSignal(""),
-		concurrency: native.NewSignal(2.0),
-		pop:         native.NewSignal(false),
-		loading:     native.NewSignal(0),
-		actions:     map[string]string{},
+		client:           c,
+		connection:       native.NewSignal("Connecting"),
+		instances:        native.NewStore([]backend.Instance(nil)),
+		entries:          native.NewStore([]backend.File(nil)),
+		selectedInstance: native.NewSignal(""),
+		path:             native.NewSignal("/"),
+		selectedFiles:    native.NewSet[string](),
+		sort:             native.NewSignal(sortByName),
+		sidebarCollapsed: native.NewSignal(false),
+		transferRev:      native.NewSignal(0),
+		lang:             native.NewSignal(defaultLang),
+		modal:            native.NewSignal(""),
+		modalErr:         native.NewSignal(""),
+		concurrency:      native.NewSignal(2.0),
+		pop:              native.NewSignal(false),
+		loading:          native.NewSignal(0),
+		busy:             native.NewSet[string](),
+		done:             native.NewSet[string](),
 	}
 	a.tx = backend.NewTransfers(
-		func() { mygo.RunOnMain(func() { a.transferRev.Update(func(n int) int { return n + 1 }) }) },
-		func(err error) { mygo.RunOnMain(func() { a.handleRemoteError(err) }) },
+		func() { a.winCtx.Post(func() { a.transferRev.Update(func(n int) int { return n + 1 }) }) },
+		func(err error) { a.winCtx.Post(func() { a.handleRemoteError(err) }) },
 	)
 	return a
 }
 
 func (a *App) instance() (backend.Instance, bool) {
-	for _, v := range a.instances {
-		if v.Tag == a.selectedInstance {
+	tag := a.selectedInstance.Peek()
+	for _, v := range a.instances.Peek() {
+		if v.Tag == tag {
 			return v, true
 		}
 	}
@@ -84,9 +90,10 @@ func (a *App) instance() (backend.Instance, bool) {
 }
 
 func (a *App) setInstances(list []backend.Instance) {
+	prevList := a.instances.Peek()
 	merged := make([]backend.Instance, len(list))
 	for i, inst := range list {
-		for _, prev := range a.instances {
+		for _, prev := range prevList {
 			if prev.Tag != inst.Tag {
 				continue
 			}
@@ -102,17 +109,18 @@ func (a *App) setInstances(list []backend.Instance) {
 		}
 		merged[i] = inst
 	}
-	a.instances = merged
+	a.instances.Set(merged)
 	if _, ok := a.instance(); !ok {
-		a.selectedInstance = ""
-		if len(a.instances) > 0 {
-			a.selectedInstance = a.instances[0].Tag
+		if len(merged) > 0 {
+			a.selectedInstance.Set(merged[0].Tag)
+		} else {
+			a.selectedInstance.Set("")
 		}
 	}
 }
 
 func (a *App) loadSelected() {
-	instID, curPath, session := a.selectedInstance, a.path, a.session
+	instID, curPath, session := a.selectedInstance.Peek(), a.path.Peek(), a.session
 	if instID == "" {
 		return
 	}
@@ -124,21 +132,23 @@ func (a *App) loadSelected() {
 		if !errors.Is(mountsErr, backend.ErrUnauthorized) {
 			files, filesErr = a.client.ListDir(instID, curPath)
 		}
-		mygo.RunOnMain(func() {
+		a.winCtx.Post(func() {
 			a.loading.Update(func(n int) int { return max(0, n-1) })
-			if a.session != session || a.selectedInstance != instID || a.path != curPath {
+			if a.session != session || a.selectedInstance.Peek() != instID || a.path.Peek() != curPath {
 				return
 			}
 			if mountsErr == nil {
-				for i := range a.instances {
-					if a.instances[i].Tag == instID {
-						a.instances[i].Mounts = mounts
+				next := slices.Clone(a.instances.Peek())
+				for i := range next {
+					if next[i].Tag == instID {
+						next[i].Mounts = mounts
 						break
 					}
 				}
+				a.instances.Set(next)
 			}
 			if filesErr == nil {
-				a.entries = files
+				a.entries.Set(files)
 			}
 			if mountsErr != nil {
 				a.handleRemoteError(mountsErr)
@@ -148,16 +158,9 @@ func (a *App) loadSelected() {
 			}
 			if filesErr != nil {
 				a.handleRemoteError(filesErr)
-			} else {
-				a.refresh()
 			}
 		})
 	}()
-}
-
-func (a *App) refresh() {
-	a.rev.Update(func(n int) int { return n + 1 })
-	a.transferRev.Update(func(n int) int { return n + 1 })
 }
 
 func (a *App) show(kind string, targets ...backend.File) {
@@ -180,29 +183,22 @@ func (a *App) showError(msg string) {
 }
 
 func (a *App) flashDone(key string) {
-	a.actions[key] = "done"
-	a.refresh()
+	a.done.Add(key)
 	time.AfterFunc(1200*time.Millisecond, func() {
-		mygo.RunOnMain(func() {
-			if a.actions[key] == "done" {
-				delete(a.actions, key)
-				a.refresh()
-			}
-		})
+		a.winCtx.Post(func() { a.done.Delete(key) })
 	})
 }
 
 func (a *App) run(key string, fn func() error, onDone func()) {
-	if a.actions[key] == "busy" {
+	if a.busy.PeekHas(key) {
 		return
 	}
 	a.modalErr.Set("")
-	a.actions[key] = "busy"
-	a.refresh()
+	a.busy.Add(key)
 	go func() {
 		err := fn()
-		mygo.RunOnMain(func() {
-			delete(a.actions, key)
+		a.winCtx.Post(func() {
+			a.busy.Delete(key)
 			if err != nil {
 				a.handleRemoteError(err)
 				return
@@ -227,8 +223,7 @@ func (a *App) actionButton(primary bool, key, label string, fn func(), extra ...
 		btn = native.Button("")
 	}
 	attrs := append([]s.Attr{s.Gap(6), s.Dynamic(func() s.Attr {
-		a.rev.Get()
-		if a.actions[key] != "done" {
+		if !a.done.Has(key) {
 			return s.Of()
 		}
 		if primary {
@@ -236,11 +231,11 @@ func (a *App) actionButton(primary bool, key, label string, fn func(), extra ...
 		}
 		return s.Of(s.Background(s.Palette.Success.Alpha(0.15)), s.Hover(s.Background(s.Palette.Success.Alpha(0.15))), s.TextColor(s.Palette.Success), s.BorderColor(s.Palette.Success))
 	}), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 150 * time.Millisecond, Ease: native.EaseOut}})}, extra...)
-	return btn.Label(label).Disabled(func() bool { a.rev.Get(); return a.actions[key] == "busy" }).Style(attrs...).OnClick(fn).Children(func() {
-		native.Show(func() bool { a.rev.Get(); return a.actions[key] == "busy" }, func() {
+	return btn.Label(label).Disabled(func() bool { return a.busy.Has(key) }).Style(attrs...).OnClick(fn).Children(func() {
+		native.Show(func() bool { return a.busy.Has(key) }, func() {
 			native.Spinner().Style(s.Width(12), s.Height(12), s.TextColor(spinColor))
 		})
-		native.Show(func() bool { a.rev.Get(); return a.actions[key] == "done" }, func() {
+		native.Show(func() bool { return a.done.Has(key) && !a.busy.Has(key) }, func() {
 			native.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(checkColor))
 		}, func() {
 			native.Text(label)

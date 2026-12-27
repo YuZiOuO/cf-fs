@@ -29,9 +29,8 @@ func (a *App) sidebar() {
 		}, place)
 	}
 	native.Column().Style(s.Dynamic(func() s.Attr {
-		a.rev.Get()
 		w := float32(232)
-		if a.sidebarCollapsed {
+		if a.sidebarCollapsed.Get() {
 			w = 50
 		}
 		p := liveColors
@@ -39,10 +38,10 @@ func (a *App) sidebar() {
 	}), native.Animate(&native.Transition{Width: true, Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
 		native.ScrollView().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 			native.Column().Style(s.Gap(4), s.Padding(8, 8)).Children(func() {
-				native.ForStore(func() []backend.Instance { a.rev.Get(); return a.instances }, func(v backend.Instance) string { return v.Tag }, a.instanceRow)
+				native.ForStore(a.instances.Get, func(v backend.Instance) string { return v.Tag }, a.instanceRow)
 			})
 		})
-		native.Show(func() bool { a.rev.Get(); return a.sidebarCollapsed }, func() {
+		native.Show(a.sidebarCollapsed.Get, func() {
 			native.Column().Style(s.Padding(6, 0), s.Align(s.Center), s.Justify(s.Center), s.Gap(4), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 				icon(iconPlus, a.t("Deploy new instance"), func() { a.show("deploy") })
 				icon(iconTheme, a.t("Toggle theme"), toggleTheme)
@@ -55,14 +54,14 @@ func (a *App) sidebar() {
 				concurrencyButton(native.Placement{Side: native.SideTop, Align: s.Start})
 				native.Box().Style(s.Grow(1))
 				native.Text(func() string {
-					a.rev.Get()
+					conn := a.connection.Get()
 					if a.account.ID != "" {
 						if len(a.account.ID) > 8 {
 							return a.account.ID[:8]
 						}
 						return a.account.ID
 					}
-					return a.t(a.connection)
+					return a.t(conn)
 				}).Style(s.FontSize(11), s.TextColor(liveColors.subtle))
 			})
 		})
@@ -71,32 +70,32 @@ func (a *App) sidebar() {
 
 func (a *App) instanceRow(inst *native.Store[backend.Instance]) {
 	native.Column().Style(s.Radius(6), s.BorderWidth(1), s.Gap(2), s.Dynamic(func() s.Attr {
-		a.rev.Get()
-		chosen := inst.Get().Tag == a.selectedInstance
+		chosen := inst.Get().Tag == a.selectedInstance.Get()
 		p := liveColors
 		bg, border, hover := s.Transparent, s.Transparent, p.hover
 		if chosen {
 			bg, border, hover = p.chosen, p.strong, p.chosen
 		}
 		padding := float32(8)
-		if a.sidebarCollapsed {
+		if a.sidebarCollapsed.Get() {
 			padding = 0
 		}
 		return s.Of(s.Background(bg), s.BorderColor(border), s.Hover(s.Background(hover)), s.Padding(4, padding))
 	}), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 120 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
 		native.Row().Tooltip(inst.Peek().Tag).Style(s.Height(36), s.Align(s.Center), s.Gap(8), s.Dynamic(func() s.Attr {
-			a.rev.Get()
-			if a.sidebarCollapsed {
+			if a.sidebarCollapsed.Get() {
 				return s.Justify(s.Center)
 			}
 			return s.Justify(s.Start)
 		})).OnClick(func() {
-			a.selectedInstance, a.path, a.entries, a.selectedFiles = inst.Peek().Tag, "/", nil, nil
-			a.refresh()
+			a.selectedInstance.Set(inst.Peek().Tag)
+			a.path.Set("/")
+			a.entries.Set(nil)
+			a.selectedFiles.Clear()
 			a.loadSelected()
 		}).Children(func() {
 			native.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true), s.Background(s.Hex("#25A99A")))
-			native.Show(func() bool { a.rev.Get(); return !a.sidebarCollapsed }, func() {
+			native.Show(func() bool { return !a.sidebarCollapsed.Get() }, func() {
 				native.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {
 					native.Text(func() string { return inst.Get().Tag }).Style(s.FontSize(13), s.TextColor(s.Palette.Text), s.FontWeight(s.Medium))
 					native.Text(func() string {
@@ -113,8 +112,7 @@ func (a *App) instanceRow(inst *native.Store[backend.Instance]) {
 			})
 		})
 		native.Show(func() bool {
-			a.rev.Get()
-			return inst.Get().Tag == a.selectedInstance && !a.sidebarCollapsed
+			return inst.Get().Tag == a.selectedInstance.Get() && !a.sidebarCollapsed.Get()
 		}, func() {
 			native.Row().Style(s.Padding(2, 0, 3, 0), s.Justify(s.Center), s.Gap(3), s.Enter(s.Opacity(0), s.Y(-4)), s.Exit(s.Opacity(0), s.Y(-4)), native.Animate(&native.Transition{Opacity: true, Pose: true, Animation: native.Animation{Duration: 140 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
 				icon(iconDatabase, a.t("Mounts"), func() { a.show("mounts") })

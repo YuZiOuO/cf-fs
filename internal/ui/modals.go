@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path"
@@ -83,7 +84,7 @@ func (a *App) field(label string, optional bool, value *native.Signal[string], p
 }
 
 func (a *App) copyMoveModal(p palette, copyOp bool) {
-	instID := a.selectedInstance
+	instID := a.selectedInstance.Peek()
 	ids := make([]string, len(a.modalTargets))
 	for i, f := range a.modalTargets {
 		ids[i] = f.Path
@@ -116,7 +117,7 @@ func (a *App) copyMoveModal(p palette, copyOp bool) {
 				}
 			}
 			slices.Sort(dirs)
-			mygo.RunOnMain(func() {
+			a.winCtx.Post(func() {
 				delete(loading, dir)
 				children[dir] = dirs
 				treeRev.Update(func(n int) int { return n + 1 })
@@ -178,9 +179,9 @@ func (a *App) copyMoveModal(p palette, copyOp bool) {
 				}
 				return a.client.Move(instID, ids, target)
 			}, func() {
-				a.selectedFiles = nil
+				a.selectedFiles.Clear()
 				a.loadSelected()
-				time.AfterFunc(450*time.Millisecond, func() { mygo.RunOnMain(func() { a.show("") }) })
+				time.AfterFunc(450*time.Millisecond, func() { a.winCtx.Post(func() { a.show("") }) })
 			})
 		})
 	})
@@ -190,7 +191,7 @@ func (a *App) accountsModal(p palette) {
 	a.modalTitle(a.t("Select Account"), a.t("Choose a Cloudflare account to use."), p)
 	for _, account := range a.accounts {
 		acc := account
-		native.Button("").Label(acc.Name).Disabled(func() bool { a.rev.Get(); return a.actions["select:"+acc.ID] == "busy" }).Style(s.Width(s.Fill), s.Padding(10), s.Justify(s.Start), s.Background(p.base), s.BorderColor(p.border)).OnClick(func() {
+		native.Button("").Label(acc.Name).Disabled(func() bool { return a.busy.Has("select:" + acc.ID) }).Style(s.Width(s.Fill), s.Padding(10), s.Justify(s.Start), s.Background(p.base), s.BorderColor(p.border)).OnClick(func() {
 			a.selectAccount(acc)
 		}).Children(func() {
 			native.Column().Style(s.Gap(3), s.Align(s.Start)).Children(func() {
@@ -250,17 +251,18 @@ func (a *App) instanceModal(update bool, p palette) {
 					updated, err = a.client.Deploy(inst.Tag, userValue, passwordValue)
 					return err
 				}, func() {
-					for i := range a.instances {
-						if a.instances[i].Tag == inst.Tag {
-							a.instances[i].URL, a.instances[i].WorkerID, a.instances[i].Version = updated.URL, updated.WorkerID, updated.Version
+					next := slices.Clone(a.instances.Peek())
+					for i := range next {
+						if next[i].Tag == inst.Tag {
+							next[i].URL, next[i].WorkerID, next[i].Version = updated.URL, updated.WorkerID, updated.Version
 							if userValue != "" {
-								a.instances[i].Username = userValue
+								next[i].Username = userValue
 							}
 							break
 						}
 					}
-					a.refresh()
-					time.AfterFunc(450*time.Millisecond, func() { mygo.RunOnMain(func() { a.show("") }) })
+					a.instances.Set(next)
+					time.AfterFunc(450*time.Millisecond, func() { a.winCtx.Post(func() { a.show("") }) })
 				})
 			} else {
 				if tagValue == "" {
@@ -273,10 +275,14 @@ func (a *App) instanceModal(update bool, p palette) {
 					deployed, err = a.client.Deploy(tagValue, userValue, passwordValue)
 					return err
 				}, func() {
-					a.instances = append(slices.DeleteFunc(a.instances, func(v backend.Instance) bool { return v.Tag == deployed.Tag }), deployed)
-					a.selectedInstance, a.path, a.entries, a.selectedFiles = deployed.Tag, "/", nil, nil
+					next := slices.DeleteFunc(slices.Clone(a.instances.Peek()), func(v backend.Instance) bool { return v.Tag == deployed.Tag })
+					a.instances.Set(append(next, deployed))
+					a.selectedInstance.Set(deployed.Tag)
+					a.path.Set("/")
+					a.entries.Set(nil)
+					a.selectedFiles.Clear()
 					a.loadSelected()
-					time.AfterFunc(450*time.Millisecond, func() { mygo.RunOnMain(func() { a.show("") }) })
+					time.AfterFunc(450*time.Millisecond, func() { a.winCtx.Post(func() { a.show("") }) })
 				})
 			}
 		})
@@ -287,8 +293,15 @@ func (a *App) mountsModal(p palette) {
 	inst, _ := a.instance()
 	a.modalTitle(a.t("Mounts"), a.t("Connect R2 or S3 storage to this instance."), p)
 	native.Text(a.t("CONNECTED STORAGE")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(p.muted), s.Margin(8, 0, 0, 0))
-	native.DynamicOn(a.rev.Get, func(_ int) {
-		inst, _ := a.instance()
+	native.Dynamic(func() {
+		tag := a.selectedInstance.Get()
+		var inst backend.Instance
+		for _, v := range a.instances.Get() {
+			if v.Tag == tag {
+				inst = v
+				break
+			}
+		}
 		if len(inst.Mounts) == 0 {
 			native.Text(a.t("No mounts yet")).Style(s.FontSize(12), s.TextColor(p.subtle))
 		}
@@ -299,7 +312,7 @@ func (a *App) mountsModal(p palette) {
 				native.Text(mount.Kind).Style(s.FontSize(10), s.TextColor(p.muted))
 				native.Text(mount.Bucket).Style(s.FontSize(11), s.TextColor(p.muted))
 				a.actionButton(false, "unmount:"+mount.Path, a.t("Unmount"), func() {
-					instID := a.selectedInstance
+					instID := a.selectedInstance.Peek()
 					a.run("unmount:"+mount.Path, func() error {
 						return a.client.Unmount(instID, mount.Path)
 					}, a.loadSelected)
@@ -346,9 +359,8 @@ func (a *App) mountsModal(p palette) {
 	})
 	native.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 		native.Button(a.t("Close")).OnClick(func() { a.show("") })
-		native.PrimaryButton("").Disabled(func() bool { a.rev.Get(); return a.actions["mount"] == "busy" }).Style(s.Gap(6), s.Dynamic(func() s.Attr {
-			a.rev.Get()
-			if a.actions["mount"] == "done" {
+		native.PrimaryButton("").Disabled(func() bool { return a.busy.Has("mount") }).Style(s.Gap(6), s.Dynamic(func() s.Attr {
+			if a.done.Has("mount") {
 				return s.Of(s.Background(s.Palette.Success), s.Hover(s.Background(s.Palette.Success)), s.BorderColor(s.Palette.Success))
 			}
 			return s.Of()
@@ -368,18 +380,18 @@ func (a *App) mountsModal(p palette) {
 				a.showError(a.t("Enter endpoint and bucket"))
 				return
 			}
-			instID := a.selectedInstance
+			instID := a.selectedInstance.Peek()
 			a.run("mount", func() error {
 				return a.client.Mount(instID, m)
 			}, func() {
 				a.loadSelected()
-				time.AfterFunc(450*time.Millisecond, func() { mygo.RunOnMain(func() { a.show("") }) })
+				time.AfterFunc(450*time.Millisecond, func() { a.winCtx.Post(func() { a.show("") }) })
 			})
 		}).Children(func() {
-			native.Show(func() bool { a.rev.Get(); return a.actions["mount"] == "busy" }, func() {
+			native.Show(func() bool { return a.busy.Has("mount") }, func() {
 				native.Spinner().Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.AccentText))
 			})
-			native.Show(func() bool { a.rev.Get(); return a.actions["mount"] == "done" }, func() {
+			native.Show(func() bool { return a.done.Has("mount") && !a.busy.Has("mount") }, func() {
 				native.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.AccentText))
 			}, func() {
 				native.Text(func() string { return a.t("Mount %s", kind.Get()) })
@@ -391,13 +403,17 @@ func (a *App) mountsModal(p palette) {
 func (a *App) domainsModal(p palette) {
 	a.modalTitle(a.t("Domains & mTLS"), a.t("Custom domains and client certificates."), p)
 	setCerts := func(host string, certs []backend.Certificate) {
-		for i := range a.instances {
-			for j := range a.instances[i].Domains {
-				if a.instances[i].Domains[j].Hostname == host {
-					a.instances[i].Domains[j].Certificates = certs
+		next := slices.Clone(a.instances.Peek())
+		for i := range next {
+			doms := slices.Clone(next[i].Domains)
+			for j := range doms {
+				if doms[j].Hostname == host {
+					doms[j].Certificates = certs
 				}
 			}
+			next[i].Domains = doms
 		}
+		a.instances.Set(next)
 	}
 	if inst, ok := a.instance(); ok && len(inst.Domains) > 0 {
 		domains := slices.Clone(inst.Domains)
@@ -406,17 +422,16 @@ func (a *App) domainsModal(p palette) {
 			for _, d := range domains {
 				certs, err := a.client.ListCertificates(d.Hostname)
 				if err != nil {
-					mygo.RunOnMain(func() { a.handleRemoteError(err) })
+					a.winCtx.Post(func() { a.handleRemoteError(err) })
 					return
 				}
 				host := d.Hostname
-				mygo.RunOnMain(func() {
+				a.winCtx.Post(func() {
 					if a.session == session {
 						setCerts(host, certs)
 					}
 				})
 			}
-			mygo.RunOnMain(a.refresh)
 		}()
 	}
 	host := native.NewSignal("")
@@ -424,7 +439,7 @@ func (a *App) domainsModal(p palette) {
 	native.Row().Style(s.Gap(8)).Children(func() {
 		native.TextInput(host).Style(s.Grow(1), s.Height(32))
 		a.actionButton(true, "attach", a.t("Attach"), func() {
-			instID, hostname := a.selectedInstance, host.Peek()
+			instID, hostname := a.selectedInstance.Peek(), host.Peek()
 			var list []backend.Instance
 			a.run("attach", func() error {
 				if err := a.client.AttachDomain(instID, hostname); err != nil {
@@ -435,14 +450,20 @@ func (a *App) domainsModal(p palette) {
 				return err
 			}, func() {
 				a.setInstances(list)
-				a.refresh()
 			})
 			host.Set("")
 		})
 	})
 	native.Text(a.t("ATTACHED DOMAINS")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(p.muted), s.Margin(8, 0, 0, 0))
-	native.DynamicOn(a.rev.Get, func(_ int) {
-		inst, _ := a.instance()
+	native.Dynamic(func() {
+		tag := a.selectedInstance.Get()
+		var inst backend.Instance
+		for _, v := range a.instances.Get() {
+			if v.Tag == tag {
+				inst = v
+				break
+			}
+		}
 		if len(inst.Domains) == 0 {
 			native.Text(a.t("No custom domains attached")).Style(s.FontSize(12), s.TextColor(p.subtle))
 		}
@@ -467,7 +488,6 @@ func (a *App) domainsModal(p palette) {
 							return os.WriteFile(local, data, 0600)
 						}, func() {
 							setCerts(dom.Hostname, certs)
-							a.refresh()
 						})
 					}, s.FontSize(11))
 					a.actionButton(false, "detach:"+dom.Hostname, a.t("Detach"), func() {
@@ -481,7 +501,6 @@ func (a *App) domainsModal(p palette) {
 							return err
 						}, func() {
 							a.setInstances(list)
-							a.refresh()
 						})
 					}, s.FontSize(11), s.TextColor(p.danger))
 				})
@@ -501,7 +520,6 @@ func (a *App) domainsModal(p palette) {
 								return err
 							}, func() {
 								setCerts(dom.Hostname, certs)
-								a.refresh()
 							})
 						}, s.FontSize(11), s.TextColor(p.danger))
 					})
@@ -547,35 +565,30 @@ func (a *App) accessModal(p palette) {
 func (a *App) sharesModal(p palette) {
 	inst, _ := a.instance()
 	a.modalTitle(a.t("Active Shares"), a.t("Read-only share links expire automatically."), p)
-	var shares []backend.Share
-	sharesState := native.NewSignal(0)
-	go func() {
-		list, err := a.client.ListShares(inst.Tag)
-		mygo.RunOnMain(func() {
-			if err != nil {
-				a.modalErr.Set(err.Error())
-			} else {
-				shares = list
-			}
-			sharesState.Set(len(shares) + 1)
-		})
-	}()
-	native.DynamicOn(sharesState.Get, func(state int) {
-		if state == 0 {
+	shares := native.NewAsync(func() string { return inst.Tag }, func(_ context.Context, tag string) ([]backend.Share, error) {
+		return a.client.ListShares(tag)
+	})
+	native.Errored(func(err error, _ func()) {
+		native.Text(err.Error()).Style(s.FontSize(11), s.TextColor(s.Palette.Danger))
+	}, func() {
+		native.Loading(func() {
 			native.Text(a.t("Loading...")).Style(s.FontSize(11), s.TextColor(p.subtle))
-			return
-		}
-		if len(shares) == 0 {
-			native.Text(a.t("No active shares")).Style(s.FontSize(11), s.TextColor(p.subtle))
-			return
-		}
-		native.Column().Style(s.Gap(6)).Children(func() {
-			for _, item := range shares {
-				native.Column().Style(s.Padding(8), s.Radius(6), s.Background(p.wash), s.Gap(2)).Children(func() {
-					native.Text(strings.Join(item.Paths, ", ")).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(p.text), s.MaxLines(2))
-					native.Text(a.t("Expires %s", item.Exp.Local().Format("2006-01-02 15:04"))).Style(s.FontSize(10), s.TextColor(p.muted))
+		}, func() {
+			native.Dynamic(func() {
+				list := shares.Get()
+				if len(list) == 0 {
+					native.Text(a.t("No active shares")).Style(s.FontSize(11), s.TextColor(p.subtle))
+					return
+				}
+				native.Column().Style(s.Gap(6)).Children(func() {
+					for _, item := range list {
+						native.Column().Style(s.Padding(8), s.Radius(6), s.Background(p.wash), s.Gap(2)).Children(func() {
+							native.Text(strings.Join(item.Paths, ", ")).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(p.text), s.MaxLines(2))
+							native.Text(a.t("Expires %s", item.Exp.Local().Format("2006-01-02 15:04"))).Style(s.FontSize(10), s.TextColor(p.muted))
+						})
+					}
 				})
-			}
+			})
 		})
 	})
 	native.Row().Style(s.Justify(s.End), s.Margin(8, 0, 0, 0)).Children(func() {
@@ -593,16 +606,20 @@ func (a *App) destroyModal(p palette) {
 			a.run("destroy", func() error {
 				return a.client.Destroy(inst.Tag)
 			}, func() {
-				a.instances = slices.DeleteFunc(a.instances, func(v backend.Instance) bool { return v.Tag == inst.Tag })
-				if a.selectedInstance == inst.Tag {
-					a.selectedInstance = ""
-					if len(a.instances) > 0 {
-						a.selectedInstance = a.instances[0].Tag
+				next := slices.DeleteFunc(slices.Clone(a.instances.Peek()), func(v backend.Instance) bool { return v.Tag == inst.Tag })
+				a.instances.Set(next)
+				if a.selectedInstance.Peek() == inst.Tag {
+					if len(next) > 0 {
+						a.selectedInstance.Set(next[0].Tag)
+					} else {
+						a.selectedInstance.Set("")
 					}
-					a.path, a.entries, a.selectedFiles = "/", nil, nil
+					a.path.Set("/")
+					a.entries.Set(nil)
+					a.selectedFiles.Clear()
 				}
 				a.loadSelected()
-				time.AfterFunc(450*time.Millisecond, func() { mygo.RunOnMain(func() { a.show("") }) })
+				time.AfterFunc(450*time.Millisecond, func() { a.winCtx.Post(func() { a.show("") }) })
 			})
 		}, s.Background(liveColors.danger))
 	})
@@ -657,11 +674,9 @@ func (a *App) shareModal(p palette) {
 		native.Text(a.t("SHARE LINK")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(p.muted), s.Margin(8, 0, 0, 0))
 		native.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(8), s.Radius(6), s.Background(p.wash)).Children(func() {
 			native.Text(link.Get).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11), s.Font("monospace"), s.TextColor(p.text), s.MaxLines(2))
-			native.DynamicOn(a.rev.Get, func(_ int) {
-				if a.actions["copy:share"] == "done" {
-					icon(iconCheck, a.t("Copied"), func() {}).Style(s.Width(24), s.Height(24), s.TextColor(s.Palette.Success), s.Background(s.Palette.Success.Alpha(0.15)), s.Hover(s.Background(s.Palette.Success.Alpha(0.15))))
-					return
-				}
+			native.Show(func() bool { return a.done.Has("copy:share") }, func() {
+				icon(iconCheck, a.t("Copied"), func() {}).Style(s.Width(24), s.Height(24), s.TextColor(s.Palette.Success), s.Background(s.Palette.Success.Alpha(0.15)), s.Hover(s.Background(s.Palette.Success.Alpha(0.15))))
+			}, func() {
 				icon(iconCopy, a.t("Copy link"), func() {
 					if err := mygo.Clipboard.Write(transfer.TextData(link.Peek())); err != nil {
 						a.showError(err.Error())
