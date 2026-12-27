@@ -69,7 +69,6 @@
     "vite": "^8.4.6"
   },
   "patchedDependencies": {
-    "nephele@1.0.0-alpha.71": "patches/nephele@1.0.0-alpha.71.patch",
-    "@aws-sdk/xml-builder@3.972.45": "patches/@aws-sdk%2Fxml-builder@3.972.45.patch"
+    "nephele@1.0.0-alpha.71": "patches/nephele@1.0.0-alpha.71.patch"
   }
 }

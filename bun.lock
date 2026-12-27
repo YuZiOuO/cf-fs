@@ -41,7 +41,6 @@
     },
   },
   "patchedDependencies": {
-    "@aws-sdk/xml-builder@3.972.45": "patches/@aws-sdk%2Fxml-builder@3.972.45.patch",
     "nephele@1.0.0-alpha.71": "patches/nephele@1.0.0-alpha.71.patch",
   },
   "packages": {

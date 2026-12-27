@@ -30,6 +30,25 @@ export default defineConfig({
     cloudflare(),
   ],
   server: { cors: false },
+  resolve: {
+    alias: {
+      "@aws-sdk/xml-builder": "@aws-sdk/xml-builder/dist-cjs/index.js",
+    },
+  },
+  environments: {
+    ssr: {
+      resolve: {
+        mainFields: ["browser", "module", "main"],
+      },
+      optimizeDeps: {
+        rolldownOptions: {
+          resolve: {
+            aliasFields: [["browser"]],
+          },
+        },
+      },
+    },
+  },
   build: {
     minify: true,
     rolldownOptions: {
