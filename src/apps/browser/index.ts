@@ -2,16 +2,17 @@ import { Hono } from "hono";
 import { etag } from "hono/etag";
 import browserScript, { scriptPath } from "virtual:browser";
 import { EACCES, ENOENT } from "../../fs/errors";
-import type { VirtualFileSystem } from "../../fs/interface";
+import type { Cred, VirtualFileSystem } from "../../fs/interface";
+import { canAccess } from "../../fs/util";
 import { ls } from "../../shell";
 import * as vPath from "../../vPath";
 
-const browser = new Hono<{ Variables: { fs: VirtualFileSystem } }>().onError(
-  (err, c) => {
-    if (err instanceof EACCES) return c.text("Forbidden", 403);
-    throw err;
-  },
-);
+const browser = new Hono<{
+  Variables: { cred: Cred; fs: VirtualFileSystem };
+}>().onError((err, c) => {
+  if (err instanceof EACCES) return c.text("Forbidden", 403);
+  throw err;
+});
 
 browser.get(scriptPath, etag(), (c) =>
   c.body(browserScript, 200, {
@@ -44,15 +45,17 @@ browser.get("*", async (c, next) => {
       301,
     );
 
+  const cred = c.get("cred");
+
   c.header("Vary", "Accept");
-  const entries = (await ls(fs, path)).map(
-    ({ name, kind, size, modifiedTime }) => ({
+  const entries = (await ls(fs, path))
+    .filter((entry) => canAccess(cred, entry, "read"))
+    .map(({ name, kind, size, modifiedTime }) => ({
       name,
       directory: kind === "dir",
       size,
       modifiedTime,
-    }),
-  );
+    }));
 
   if (c.req.header("Accept") === "application/json") return c.json(entries);
 
