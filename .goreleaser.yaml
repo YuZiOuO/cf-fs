@@ -2,8 +2,4 @@ version: 2
 
 builds:
   - ldflags:
-      - -s -w -X main.version={{.Version}}
-    overrides:
-      - goos: windows
-        ldflags:
-          - -s -w -H=windowsgui -X main.version={{.Version}}
+      - -s -w -X main.version={{.Version}}{{if eq .Os "windows"}} -H=windowsgui{{end}}
