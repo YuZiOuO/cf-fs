@@ -15,6 +15,7 @@ export const shareSchemas = {
         .min(1)
         .max(30 * 24 * 3600)
         .default(3600),
+      unlisted: z.boolean().default(false),
     }),
     output: z.object({
       token: z.string(),

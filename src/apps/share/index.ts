@@ -55,11 +55,13 @@ export const router = {
       const groups = new Set<number>();
       for (const path of paths) await collectGids(fs, path, groups);
       const exp = Math.floor(Date.now() / 1000) + input.ttl;
-      await fs.userOperations.setXAttr(
-        "/",
-        `${prefix}${crypto.randomUUID()}`,
-        JSON.stringify({ paths, exp }),
-      );
+      if (!input.unlisted) {
+        await fs.userOperations.setXAttr(
+          "/",
+          `${prefix}${crypto.randomUUID()}`,
+          JSON.stringify({ paths, exp }),
+        );
+      }
       const token = await sign(
         { uid: 65534, gid: 65534, groups: [...groups], exp },
         env.SIGNING_KEY,
