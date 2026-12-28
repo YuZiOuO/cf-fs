@@ -1,39 +1,51 @@
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: release
+        with:
+          release-type: go
+
   release:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created }}
     strategy:
-      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
             artifact: cf-fs-desktop-linux-amd64
-            ldflags: -s -w
           - os: windows-latest
             artifact: cf-fs-desktop-windows-amd64.exe
-            ldflags: -s -w -H=windowsgui
           - os: macos-latest
             artifact: cf-fs-desktop-darwin-arm64
-            ldflags: -s -w
     runs-on: ${{ matrix.os }}
-    env:
-      GOTOOLCHAIN: auto
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - run: bun install
-      - shell: bash
-        run: |
-          bun run gen
-          go build -ldflags="${{ matrix.ldflags }}" -o "${{ matrix.artifact }}" .
+      - run: bun run gen
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          args: build --single-target --clean --output ${{ matrix.artifact }}
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.release-please.outputs.tag_name }}
           files: ${{ matrix.artifact }}
