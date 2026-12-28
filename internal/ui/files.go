@@ -167,7 +167,7 @@ func (a *App) files() {
 				native.Show(func() bool { return a.selectedFiles.Len() > 0 }, func() {
 					native.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 						native.Box().Style(s.Width(6))
-						icon(iconDownload, a.t("Download selected"), func() { a.download(selectedItems()...) })
+						icon(iconDownload, a.t("Download selected"), func() { a.download(false, selectedItems()...) })
 						icon(iconLink, a.t("Share selected"), func() { a.show("share", selectedItems()...) })
 						icon(iconCopy, a.t("Copy selected"), func() { a.show("copy", selectedItems()...) })
 						icon(iconMove, a.t("Move selected"), func() { a.show("move", selectedItems()...) })
@@ -305,7 +305,8 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 		if len(targets) == 1 && !targets[0].Dir && previewable(targets[0].Path) {
 			m.Item(a.t("Preview")).OnClick(func() { a.preview(targets[0]) })
 		}
-		m.Item(a.t("Download")).OnClick(func() { a.download(targets...) })
+		m.Item(a.t("Download")).OnClick(func() { a.download(false, targets...) })
+		m.Item(a.t("Save as...")).OnClick(func() { a.download(true, targets...) })
 		m.Item(a.t("Share")).OnClick(func() { a.show("share", targets...) })
 		m.Separator()
 		if len(targets) == 1 {
@@ -350,7 +351,7 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 				} else if previewable(item.Path) {
 					a.preview(item)
 				} else {
-					a.download(item)
+					a.download(false, item)
 				}
 				return
 			}
@@ -420,7 +421,22 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 				return hovered.Get() || renameOpen.Get() || deleteOpen.Get() || a.busy.Has("delete:"+p) || a.done.Has("copy:"+p)
 			}, func() {
 				native.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
-					icon(iconDownload, a.t("Download"), func() { a.download(f.Peek()) }).Style(s.Width(22), s.Height(22))
+					native.Dynamic(func() {
+						a.transferRev.Get()
+						item := f.Peek()
+						local := filepath.Join(a.downloadDir.Get(), item.InstanceID, filepath.FromSlash(strings.TrimPrefix(item.Path, "/")))
+						if !item.Dir {
+							if info, err := os.Stat(local); err == nil && info.Size() == item.Size && !info.ModTime().Before(item.Modified) {
+								icon(iconFolder, a.t("Open folder"), func() {
+									if err := mygo.Shell.OpenExternal(filepath.Dir(local)); err != nil {
+										a.showError(err.Error())
+									}
+								}).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Success))
+								return
+							}
+						}
+						icon(iconDownload, a.t("Download"), func() { a.download(false, item) }).Style(s.Width(22), s.Height(22))
+					})
 					icon(iconLink, a.t("Share"), func() { a.show("share", f.Peek()) }).Style(s.Width(22), s.Height(22))
 					a.inputPopover(icon(iconPencil, a.t("Rename"), func() { renameOpen.Set(!renameOpen.Peek()) }).Style(s.Width(22), s.Height(22)), renameOpen, "rename:"+f.Peek().Path, path.Base(f.Peek().Path), native.Placement{Side: native.SideBottom, Align: s.End}, func(name string) error {
 						item := f.Peek()
@@ -521,18 +537,24 @@ func (a *App) preview(item backend.File) {
 		return
 	}
 	go func() {
-		previewURL, err := a.client.CreateShare(inst, []backend.File{item}, 3600, true)
-		a.winCtx.Post(func() {
+		local := filepath.Join(a.downloadDir.Peek(), inst.Tag, filepath.FromSlash(strings.TrimPrefix(item.Path, "/")))
+		var previewURL string
+		if info, err := os.Stat(local); err == nil && info.Size() == item.Size && !info.ModTime().Before(item.Modified) {
+			previewURL = "file:///" + strings.TrimPrefix(filepath.ToSlash(local), "/")
+		} else {
+			previewURL, err = a.client.CreateShare(inst, []backend.File{item}, 3600, true)
 			if err != nil {
-				a.handleRemoteError(err)
+				a.winCtx.Post(func() { a.handleRemoteError(err) })
 				return
 			}
+		}
+		a.winCtx.Post(func() {
 			wvSig := native.NewSignal[*mygo.WebView](nil)
 			win := mygo.NewWindow(mygo.WindowOptions{
 				Title: path.Base(item.Path), Width: 900, Height: 640, MinWidth: 520, MinHeight: 400,
 				TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 38,
 				Content: native.View(func() {
-					native.Current().SetTheme(theme(a.dark))
+					native.Current().SetTheme(theme(a.dark.Peek()))
 					bar := native.Current().TitleBar()
 					native.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(liveColors.base)).Children(func() {
 						native.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
@@ -540,7 +562,7 @@ func (a *App) preview(item backend.File) {
 							return s.Of(s.Height(max(float32(38), b.Height)), s.Padding(0, max(float32(12), b.Right+8), 0, max(float32(12), b.Left+8)))
 						}), s.Align(s.Center), s.Gap(8), s.Background(s.Palette.Background), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 							native.Text(path.Base(item.Path)).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
-							icon(iconDownload, a.t("Download"), func() { a.download(item) }).Style(s.Width(26), s.Height(26))
+							icon(iconDownload, a.t("Download"), func() { a.download(false, item) }).Style(s.Width(26), s.Height(26))
 						})
 						native.Show(func() bool { return wvSig.Get() != nil }, func() {
 							native.WebView(wvSig.Get()).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
@@ -690,8 +712,9 @@ func (a *App) uploadFolders(roots ...string) {
 	}()
 }
 
-func (a *App) download(files ...backend.File) {
+func (a *App) download(saveAs bool, files ...backend.File) {
 	queueFile := func(file backend.File, local, name, group string) {
+		_ = os.MkdirAll(filepath.Dir(local), 0o755)
 		a.winCtx.Post(func() { a.pop.Set(true) })
 		a.tx.Enqueue(
 			backend.Transfer{Name: name, Direction: "download", Group: group},
@@ -705,37 +728,41 @@ func (a *App) download(files ...backend.File) {
 	}
 	hasDir := slices.ContainsFunc(files, func(f backend.File) bool { return f.Dir })
 	go func() {
-		if !hasDir {
-			for _, file := range files {
-				local, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: a.t("Save file"), DefaultPath: path.Base(file.Path)})
+		var destRoot string
+		if saveAs && hasDir {
+			roots, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: a.t("Save to folder"), Directory: true})
+			if err != nil {
+				a.winCtx.Post(func() { a.handleRemoteError(err) })
+				return
+			}
+			if len(roots) == 0 || roots[0] == "" {
+				return
+			}
+			destRoot = roots[0]
+		}
+		dlDir := a.downloadDir.Peek()
+		for _, file := range files {
+			base := path.Base(file.Path)
+			local := filepath.Join(dlDir, file.InstanceID, filepath.FromSlash(strings.TrimPrefix(file.Path, "/")))
+			if saveAs && hasDir {
+				local = filepath.Join(destRoot, base)
+			} else if saveAs {
+				picked, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Title: a.t("Save file"), DefaultPath: base})
 				if err != nil {
 					a.winCtx.Post(func() { a.handleRemoteError(err) })
 					return
 				}
-				if local != "" {
-					queueFile(file, local, path.Base(file.Path), "")
+				if picked == "" {
+					continue
 				}
+				local = picked
 			}
-			return
-		}
-		roots, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: a.t("Save to folder"), Directory: true})
-		if err != nil {
-			a.winCtx.Post(func() { a.handleRemoteError(err) })
-			return
-		}
-		if len(roots) == 0 || roots[0] == "" {
-			return
-		}
-		destRoot := roots[0]
-		for _, file := range files {
-			base := path.Base(file.Path)
 			if !file.Dir {
-				queueFile(file, filepath.Join(destRoot, base), base, "")
+				queueFile(file, local, base, "")
 				continue
 			}
 			group := uuid.NewString()
-			localRoot := filepath.Join(destRoot, base)
-			if err := os.MkdirAll(localRoot, 0o755); err != nil {
+			if err := os.MkdirAll(local, 0o755); err != nil {
 				a.winCtx.Post(func() { a.handleRemoteError(err) })
 				return
 			}
@@ -747,9 +774,9 @@ func (a *App) download(files ...backend.File) {
 				}
 				for _, entry := range entries {
 					rel := path.Join(relPrefix, path.Base(entry.Path))
-					local := filepath.Join(localRoot, filepath.FromSlash(rel))
+					target := filepath.Join(local, filepath.FromSlash(rel))
 					if entry.Dir {
-						if err := os.MkdirAll(local, 0o755); err != nil {
+						if err := os.MkdirAll(target, 0o755); err != nil {
 							return err
 						}
 						if err := walk(entry.Path, rel); err != nil {
@@ -757,7 +784,7 @@ func (a *App) download(files ...backend.File) {
 						}
 						continue
 					}
-					queueFile(entry, local, path.Join(base, rel), group)
+					queueFile(entry, target, path.Join(base, rel), group)
 				}
 				return nil
 			}

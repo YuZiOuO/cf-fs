@@ -74,6 +74,8 @@ var zhMessages = map[string]string{
 	"Destroy instance":         "销毁实例",
 	"Max concurrent transfers": "同时传输上限",
 	"Max transfers":            "同时传输",
+	"Preferences":              "偏好设置",
+	"Download folder":          "下载目录",
 
 	// Files & toolbar
 	"No instances yet":   "还没有实例",
@@ -103,6 +105,8 @@ var zhMessages = map[string]string{
 	"Select all":         "全选",
 	"Select %s":          "选择 %s",
 	"Download":           "下载",
+	"Open folder":        "打开所在文件夹",
+	"Save as...":         "另存为...",
 	"Preview":            "预览",
 	"Share":              "分享",
 	"Rename":             "重命名",

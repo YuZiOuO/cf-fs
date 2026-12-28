@@ -1,7 +1,7 @@
 {
   "private": true,
   "dependencies": {
-    "cf-fs": "^3.3.0"
+    "cf-fs": "^3.4.0"
   },
   "scripts": {
     "prepare": "bun scripts/build-sidecar.ts",

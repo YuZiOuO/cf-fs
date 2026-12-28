@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,7 +37,7 @@ type App struct {
 	selectedFiles    *native.Set[string]
 	sort             *native.Signal[sortMode]
 
-	dark             bool
+	dark             *native.Signal[bool]
 	sidebarCollapsed *native.Signal[bool]
 	transferRev      *native.Signal[int]
 	lang             *native.Signal[lang]
@@ -43,6 +45,7 @@ type App struct {
 	modalTargets     []backend.File
 	modalErr         *native.Signal[string]
 	concurrency      *native.Signal[float64]
+	downloadDir      *native.Signal[string]
 	pop              *native.Signal[bool]
 	loading          *native.Signal[int]
 	latestRelease    *native.Signal[string]
@@ -59,6 +62,10 @@ const (
 )
 
 func New(c *backend.Client, version string) *App {
+	cacheDir, err := os.UserCacheDir()
+	if err != nil {
+		cacheDir = os.TempDir()
+	}
 	a := &App{
 		client:           c,
 		connection:       native.NewSignal("Connecting"),
@@ -69,12 +76,14 @@ func New(c *backend.Client, version string) *App {
 		path:             native.NewSignal("/"),
 		selectedFiles:    native.NewSet[string](),
 		sort:             native.NewSignal(sortByName),
+		dark:             native.NewSignal(false),
 		sidebarCollapsed: native.NewSignal(false),
 		transferRev:      native.NewSignal(0),
 		lang:             native.NewSignal(defaultLang),
 		modal:            native.NewSignal(""),
 		modalErr:         native.NewSignal(""),
 		concurrency:      native.NewSignal(4.0),
+		downloadDir:      native.NewSignal(filepath.Join(cacheDir, "cf-fs-desktop", "downloads")),
 		pop:              native.NewSignal(false),
 		loading:          native.NewSignal(0),
 		latestRelease:    native.NewSignal(""),
@@ -85,6 +94,25 @@ func New(c *backend.Client, version string) *App {
 		func() { a.winCtx.Post(func() { a.transferRev.Update(func(n int) int { return n + 1 }) }) },
 		func(err error) { a.winCtx.Post(func() { a.handleRemoteError(err) }) },
 	)
+	if cfgDir, err := os.UserConfigDir(); err == nil {
+		if data, err := os.ReadFile(filepath.Join(cfgDir, "cf-fs-desktop", "settings.json")); err == nil {
+			var cfg struct {
+				Dark        bool    `json:"dark"`
+				Concurrency float64 `json:"concurrency"`
+				DownloadDir string  `json:"downloadDir"`
+			}
+			if json.Unmarshal(data, &cfg) == nil {
+				a.dark.Set(cfg.Dark)
+				if cfg.Concurrency >= 1 && cfg.Concurrency <= 8 {
+					a.concurrency.Set(cfg.Concurrency)
+					a.tx.SetMax(int(math.Round(cfg.Concurrency)))
+				}
+				if cfg.DownloadDir != "" {
+					a.downloadDir.Set(cfg.DownloadDir)
+				}
+			}
+		}
+	}
 	go func() {
 		resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("https://api.github.com/repos/YuZiOuO/cf-fs-desktop/releases/latest")
 		if err != nil {
@@ -284,9 +312,22 @@ func (a *App) actionButton(primary bool, key, label string, fn func(), extra ...
 
 func (a *App) View() {
 	a.winCtx = native.Current()
-	native.Watch(a.concurrency.Get, func(v, _ float64) { a.tx.SetMax(int(math.Round(v))) })
 	native.Current().SetThemes(theme(false), theme(true))
-	native.Current().SetTheme(theme(a.dark))
+	native.Effect(func() {
+		dark, conc, dlDir := a.dark.Get(), a.concurrency.Get(), a.downloadDir.Get()
+		a.winCtx.SetTheme(theme(dark))
+		a.tx.SetMax(int(math.Round(conc)))
+		if cfgDir, err := os.UserConfigDir(); err == nil {
+			dir := filepath.Join(cfgDir, "cf-fs-desktop")
+			_ = os.MkdirAll(dir, 0o755)
+			data, _ := json.Marshal(struct {
+				Dark        bool    `json:"dark"`
+				Concurrency float64 `json:"concurrency"`
+				DownloadDir string  `json:"downloadDir"`
+			}{dark, conc, dlDir})
+			_ = os.WriteFile(filepath.Join(dir, "settings.json"), data, 0o644)
+		}
+	})
 	a.bootstrap()
 	native.DynamicOn(a.lang.Get, func(_ lang) {
 		native.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {

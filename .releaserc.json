@@ -1,0 +1,6 @@
+{
+  "branches": [
+    "main",
+    { "name": "canary", "prerelease": true }
+  ]
+}
