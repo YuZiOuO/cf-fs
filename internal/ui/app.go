@@ -1,9 +1,14 @@
 package ui
 
 import (
+	"encoding/json"
 	"errors"
 	"math"
+	"net/http"
 	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"cf-fs-desktop/internal/backend"
@@ -24,6 +29,7 @@ type App struct {
 
 	instances        *native.Store[[]backend.Instance]
 	entries          *native.Store[[]backend.File]
+	dirCache         map[string][]backend.File
 	selectedInstance *native.Signal[string]
 	path             *native.Signal[string]
 	selectedFiles    *native.Set[string]
@@ -39,6 +45,7 @@ type App struct {
 	concurrency      *native.Signal[float64]
 	pop              *native.Signal[bool]
 	loading          *native.Signal[int]
+	latestRelease    *native.Signal[string]
 	busy             *native.Set[string]
 	done             *native.Set[string]
 }
@@ -51,12 +58,13 @@ const (
 	sortByModified sortMode = "modified"
 )
 
-func New(c *backend.Client) *App {
+func New(c *backend.Client, version string) *App {
 	a := &App{
 		client:           c,
 		connection:       native.NewSignal("Connecting"),
 		instances:        native.NewStore([]backend.Instance(nil)),
 		entries:          native.NewStore([]backend.File(nil)),
+		dirCache:         map[string][]backend.File{},
 		selectedInstance: native.NewSignal(""),
 		path:             native.NewSignal("/"),
 		selectedFiles:    native.NewSet[string](),
@@ -66,9 +74,10 @@ func New(c *backend.Client) *App {
 		lang:             native.NewSignal(defaultLang),
 		modal:            native.NewSignal(""),
 		modalErr:         native.NewSignal(""),
-		concurrency:      native.NewSignal(2.0),
+		concurrency:      native.NewSignal(4.0),
 		pop:              native.NewSignal(false),
 		loading:          native.NewSignal(0),
+		latestRelease:    native.NewSignal(""),
 		busy:             native.NewSet[string](),
 		done:             native.NewSet[string](),
 	}
@@ -76,6 +85,25 @@ func New(c *backend.Client) *App {
 		func() { a.winCtx.Post(func() { a.transferRev.Update(func(n int) int { return n + 1 }) }) },
 		func(err error) { a.winCtx.Post(func() { a.handleRemoteError(err) }) },
 	)
+	go func() {
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("https://api.github.com/repos/YuZiOuO/cf-fs-desktop/releases/latest")
+		if err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return
+		}
+		var rel struct {
+			TagName string `json:"tag_name"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&rel) != nil || rel.TagName == "" {
+			return
+		}
+		if strings.TrimPrefix(rel.TagName, "v") != strings.TrimPrefix(version, "v") && a.winCtx != nil {
+			a.winCtx.Post(func() { a.latestRelease.Set(rel.TagName) })
+		}
+	}()
 	return a
 }
 
@@ -124,14 +152,24 @@ func (a *App) loadSelected() {
 	if instID == "" {
 		return
 	}
+	key := strconv.FormatInt(session, 10) + ":" + instID + ":" + curPath
+	if len(a.entries.Peek()) == 0 {
+		if cached, ok := a.dirCache[key]; ok {
+			a.entries.Set(cached)
+		}
+	}
 	a.loading.Update(func(n int) int { return n + 1 })
 	go func() {
-		mounts, mountsErr := a.client.ListMounts(instID)
-		var files []backend.File
-		var filesErr error
-		if !errors.Is(mountsErr, backend.ErrUnauthorized) {
-			files, filesErr = a.client.ListDir(instID, curPath)
-		}
+		var (
+			wg        sync.WaitGroup
+			mounts    []backend.Mount
+			mountsErr error
+			files     []backend.File
+			filesErr  error
+		)
+		wg.Go(func() { mounts, mountsErr = a.client.ListMounts(instID) })
+		wg.Go(func() { files, filesErr = a.client.ListDir(instID, curPath) })
+		wg.Wait()
 		a.winCtx.Post(func() {
 			a.loading.Update(func(n int) int { return max(0, n-1) })
 			if a.session != session || a.selectedInstance.Peek() != instID || a.path.Peek() != curPath {
@@ -148,6 +186,7 @@ func (a *App) loadSelected() {
 				a.instances.Set(next)
 			}
 			if filesErr == nil {
+				a.dirCache[key] = files
 				a.entries.Set(files)
 			}
 			if mountsErr != nil {

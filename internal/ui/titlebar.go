@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	native "github.com/egoist/mygo/ui"
 )
@@ -44,6 +45,16 @@ func (a *App) titlebar() {
 						a.loadSelected()
 					})
 				}
+			})
+		})
+		native.Show(func() bool { return a.latestRelease.Get() != "" }, func() {
+			native.ButtonBase().Tooltip(func() string { return a.t("Update available: %s", a.latestRelease.Get()) }).Style(s.Height(24), s.Padding(0, 7), s.Gap(4), s.Radius(6), s.Background(s.Palette.Accent.Alpha(0.12)), s.TextColor(s.Palette.Accent), s.Hover(s.Background(s.Palette.Accent.Alpha(0.2)))).OnClick(func() {
+				if err := mygo.Shell.OpenExternal("https://github.com/YuZiOuO/cf-fs-desktop/releases/latest"); err != nil {
+					a.showError(err.Error())
+				}
+			}).Children(func() {
+				native.Icon(iconArrowUpCircle).Style(s.Width(13), s.Height(13))
+				native.Text(a.latestRelease.Get).Style(s.FontSize(11), s.FontWeight(s.Medium))
 			})
 		})
 		langLabel := "中"

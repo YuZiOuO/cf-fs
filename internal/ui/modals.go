@@ -204,87 +204,78 @@ func (a *App) accountsModal(p palette) {
 
 func (a *App) instanceModal(update bool, p palette) {
 	inst, _ := a.instance()
-	tag := native.NewSignal("")
-	user := native.NewSignal("")
-	password := native.NewSignal("")
-	title := a.t("Deploy New Instance")
-	action := a.t("Deploy")
-	subtitle := ""
 	if update {
-		title = a.t("Update Instance")
-		action = a.t("Update")
-		tag.Set(inst.Tag)
-		user.Set(inst.Username)
-		if target := a.client.Version; inst.Version == target {
-			subtitle = a.t("Version %s (up to date)", inst.Version)
-		} else {
-			subtitle = a.t("Version %s -> %s", inst.Version, target)
+		target := a.client.Version
+		upToDate := target != "" && inst.Version == target
+		a.modalTitle(a.t("Update “%s”", inst.Tag), "", p)
+		badgeColor, badgeText := p.accent, a.t("Version %s -> %s", inst.Version, target)
+		if upToDate {
+			badgeColor, badgeText = p.success, a.t("Version %s (up to date)", inst.Version)
 		}
-	}
-	a.modalTitle(title, subtitle, p)
-	if update {
-		native.Column().Style(s.Gap(5)).Children(func() {
-			native.Text(a.t("TAG")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(p.muted))
-			native.TextInput(tag).ReadOnly(true).Style(s.Height(32), s.Width(s.Fill), s.FontSize(12), s.Background(p.wash))
+		native.Row().Style(s.Padding(8, 10), s.Radius(6), s.Background(badgeColor.Alpha(0.1))).Children(func() {
+			native.Text(badgeText).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(badgeColor))
 		})
-	} else {
-		a.field("TAG", false, tag, p, false)
-	}
-	a.field("USERNAME", true, user, p, false)
-	a.field("PASSWORD", true, password, p, true)
-	key := "deploy"
-	if update {
-		key = "update"
-	}
-	native.Row().Style(s.Justify(s.End), s.Gap(8), s.Margin(8, 0, 0, 0)).Children(func() {
-		native.Button(a.t("Cancel")).OnClick(func() { a.show("") })
-		a.actionButton(true, key, action, func() {
-			tagValue, userValue, passwordValue := strings.TrimSpace(tag.Peek()), strings.TrimSpace(user.Peek()), password.Peek()
-			if (userValue == "") != (passwordValue == "") {
-				a.showError(a.t("Enter both username and password"))
-				return
-			}
-			if update {
+		action := a.t("Upgrade")
+		if upToDate {
+			action = a.t("Redeploy")
+		}
+		native.Row().Style(s.Justify(s.End), s.Gap(8), s.Margin(8, 0, 0, 0)).Children(func() {
+			native.Button(a.t("Close")).OnClick(func() { a.show("") })
+			a.actionButton(!upToDate, "update", action, func() {
 				var updated backend.Instance
 				a.run("update", func() error {
 					var err error
-					updated, err = a.client.Deploy(inst.Tag, userValue, passwordValue)
+					updated, err = a.client.Deploy(inst.Tag, "", "")
 					return err
 				}, func() {
 					next := slices.Clone(a.instances.Peek())
 					for i := range next {
 						if next[i].Tag == inst.Tag {
 							next[i].URL, next[i].WorkerID, next[i].Version = updated.URL, updated.WorkerID, updated.Version
-							if userValue != "" {
-								next[i].Username = userValue
-							}
 							break
 						}
 					}
 					a.instances.Set(next)
 					time.AfterFunc(450*time.Millisecond, func() { a.winCtx.Post(func() { a.show("") }) })
 				})
-			} else {
-				if tagValue == "" {
-					a.showError(a.t("Tag is required"))
-					return
-				}
-				var deployed backend.Instance
-				a.run("deploy", func() error {
-					var err error
-					deployed, err = a.client.Deploy(tagValue, userValue, passwordValue)
-					return err
-				}, func() {
-					next := slices.DeleteFunc(slices.Clone(a.instances.Peek()), func(v backend.Instance) bool { return v.Tag == deployed.Tag })
-					a.instances.Set(append(next, deployed))
-					a.selectedInstance.Set(deployed.Tag)
-					a.path.Set("/")
-					a.entries.Set(nil)
-					a.selectedFiles.Clear()
-					a.loadSelected()
-					time.AfterFunc(450*time.Millisecond, func() { a.winCtx.Post(func() { a.show("") }) })
-				})
+			})
+		})
+		return
+	}
+	tag := native.NewSignal("")
+	user := native.NewSignal("")
+	password := native.NewSignal("")
+	a.modalTitle(a.t("Deploy New Instance"), "", p)
+	a.field("TAG", false, tag, p, false)
+	a.field("USERNAME", true, user, p, false)
+	a.field("PASSWORD", true, password, p, true)
+	native.Row().Style(s.Justify(s.End), s.Gap(8), s.Margin(8, 0, 0, 0)).Children(func() {
+		native.Button(a.t("Cancel")).OnClick(func() { a.show("") })
+		a.actionButton(true, "deploy", a.t("Deploy"), func() {
+			tagValue, userValue, passwordValue := strings.TrimSpace(tag.Peek()), strings.TrimSpace(user.Peek()), password.Peek()
+			if (userValue == "") != (passwordValue == "") {
+				a.showError(a.t("Enter both username and password"))
+				return
 			}
+			if tagValue == "" {
+				a.showError(a.t("Tag is required"))
+				return
+			}
+			var deployed backend.Instance
+			a.run("deploy", func() error {
+				var err error
+				deployed, err = a.client.Deploy(tagValue, userValue, passwordValue)
+				return err
+			}, func() {
+				next := slices.DeleteFunc(slices.Clone(a.instances.Peek()), func(v backend.Instance) bool { return v.Tag == deployed.Tag })
+				a.instances.Set(append(next, deployed))
+				a.selectedInstance.Set(deployed.Tag)
+				a.path.Set("/")
+				a.entries.Set(nil)
+				a.selectedFiles.Clear()
+				a.loadSelected()
+				time.AfterFunc(450*time.Millisecond, func() { a.winCtx.Post(func() { a.show("") }) })
+			})
 		})
 	})
 }
@@ -292,7 +283,7 @@ func (a *App) instanceModal(update bool, p palette) {
 func (a *App) mountsModal(p palette) {
 	inst, _ := a.instance()
 	a.modalTitle(a.t("Mounts"), a.t("Connect R2 or S3 storage to this instance."), p)
-	native.Text(a.t("CONNECTED STORAGE")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(p.muted), s.Margin(8, 0, 0, 0))
+	native.Text(a.t("CONNECTED STORAGE")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(p.muted))
 	native.Dynamic(func() {
 		tag := a.selectedInstance.Get()
 		var inst backend.Instance
@@ -304,21 +295,38 @@ func (a *App) mountsModal(p palette) {
 		}
 		if len(inst.Mounts) == 0 {
 			native.Text(a.t("No mounts yet")).Style(s.FontSize(12), s.TextColor(p.subtle))
+			return
 		}
-		for _, m := range inst.Mounts {
-			mount := m
-			native.Row().Style(s.Padding(8, 10), s.Radius(8), s.BorderWidth(1), s.BorderColor(p.border), s.Align(s.Center), s.Gap(8)).Children(func() {
-				native.Text(mount.Path).Style(s.Grow(1), s.FontSize(12), s.Font("monospace"), s.TextColor(p.text))
-				native.Text(mount.Kind).Style(s.FontSize(10), s.TextColor(p.muted))
-				native.Text(mount.Bucket).Style(s.FontSize(11), s.TextColor(p.muted))
-				a.actionButton(false, "unmount:"+mount.Path, a.t("Unmount"), func() {
-					instID := a.selectedInstance.Peek()
-					a.run("unmount:"+mount.Path, func() error {
-						return a.client.Unmount(instID, mount.Path)
-					}, a.loadSelected)
-				}, s.FontSize(11), s.TextColor(p.danger))
-			})
-		}
+		native.Column().Style(s.Radius(8), s.Background(p.wash), s.BorderWidth(1), s.BorderColor(p.border)).Children(func() {
+			for i, m := range inst.Mounts {
+				mount := m
+				rowStyle := []s.Attr{s.Padding(8, 10), s.Align(s.Center), s.Gap(8)}
+				if i > 0 {
+					rowStyle = append(rowStyle, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.border))
+				}
+				c := s.Hex("#0D9488")
+				if strings.EqualFold(mount.Kind, "R2") {
+					c = s.Hex("#F38020")
+				}
+				native.Row().Style(rowStyle...).Children(func() {
+					native.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+						native.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
+							native.Text(mount.Path).Style(s.FontSize(12), s.Font("monospace"), s.FontWeight(s.Medium), s.TextColor(p.text))
+							native.Text(mount.Kind).Style(s.FontSize(10), s.FontWeight(s.Medium), s.TextColor(c), s.Padding(1, 5), s.Radius(6), s.Background(c.Alpha(0.12)))
+						})
+						if mount.Bucket != "" {
+							native.Text(mount.Bucket).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(p.muted), s.MaxLines(1))
+						}
+					})
+					a.actionButton(false, "unmount:"+mount.Path, a.t("Unmount"), func() {
+						instID := a.selectedInstance.Peek()
+						a.run("unmount:"+mount.Path, func() error {
+							return a.client.Unmount(instID, mount.Path)
+						}, a.loadSelected)
+					}, s.FontSize(11), s.TextColor(p.danger))
+				})
+			}
+		})
 	})
 	kind := native.NewSignal("R2")
 	mountPath := native.NewSignal("")
@@ -328,43 +336,52 @@ func (a *App) mountsModal(p palette) {
 	accessID := native.NewSignal("")
 	secret := native.NewSignal("")
 	region := native.NewSignal("")
-	native.Text(a.t("ADD MOUNT")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(p.muted), s.Margin(8, 0, 0, 0))
-	native.Row().Style(s.Gap(6)).Children(func() {
-		native.DynamicOn(kind.Get, func(current string) {
-			for _, label := range []string{"R2", "S3"} {
-				choice := label
-				background, border, text, weight := s.RGBA(0, 0, 0, 0), s.RGBA(0, 0, 0, 0), liveColors.muted, s.Medium
-				hover := s.Palette.SurfaceHover
-				if current == choice {
-					background, border, text, weight = liveColors.chosen, liveColors.strong, liveColors.text, s.Bold
-					hover = liveColors.chosen
-				}
-				native.Button(choice).Style(s.Height(28), s.Padding(3, 12), s.Radius(6), s.BorderWidth(1), s.BorderColor(border), s.Background(background), s.TextColor(text), s.FontWeight(weight), s.Hover(s.Background(hover))).OnClick(func() { kind.Set(choice) })
-			}
+	native.Column().Style(s.Gap(8), s.Margin(4, 0, 0, 0), s.Padding(12, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.border)).Children(func() {
+		native.Row().Style(s.Align(s.Center)).Children(func() {
+			native.Text(a.t("ADD MOUNT")).Style(s.Grow(1), s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(p.muted))
+			native.Row().Style(s.Gap(4)).Children(func() {
+				native.DynamicOn(kind.Get, func(current string) {
+					for _, label := range []string{"R2", "S3"} {
+						background, border, text, weight := s.Transparent, s.Transparent, liveColors.muted, s.Medium
+						hover := s.Palette.SurfaceHover
+						if current == label {
+							background, border, text, weight = liveColors.chosen, liveColors.strong, liveColors.text, s.Bold
+							hover = liveColors.chosen
+						}
+						native.Button(label).Style(s.Height(24), s.Padding(0, 10), s.Radius(6), s.FontSize(11), s.BorderWidth(1), s.BorderColor(border), s.Background(background), s.TextColor(text), s.FontWeight(weight), s.Hover(s.Background(hover))).OnClick(func() { kind.Set(label) })
+					}
+				})
+			})
 		})
-	})
-	a.field("MOUNT PATH", false, mountPath, p, false)
-	native.Show(func() bool { return kind.Get() == "R2" }, func() {
-		a.field("BUCKET NAME", true, name, p, false)
-	}, func() {
-		a.field("ENDPOINT", false, endpoint, p, false).OnFocusLeave(func() {
-			if v := strings.TrimSpace(endpoint.Peek()); v != "" && !strings.Contains(v, "://") {
-				endpoint.Set("https://" + v)
-			}
+		native.Show(func() bool { return kind.Get() == "R2" }, func() {
+			native.Row().Style(s.Gap(8)).Children(func() {
+				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.field("MOUNT PATH", false, mountPath, p, false) })
+				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.field("BUCKET NAME", true, name, p, false) })
+			})
+		}, func() {
+			native.Row().Style(s.Gap(8)).Children(func() {
+				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.field("MOUNT PATH", false, mountPath, p, false) })
+				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.field("BUCKET", false, bucket, p, false) })
+			})
+			native.Row().Style(s.Gap(8)).Children(func() {
+				native.Column().Style(s.Grow(2), s.MinWidth(0)).Children(func() {
+					a.field("ENDPOINT", false, endpoint, p, false).OnFocusLeave(func() {
+						if v := strings.TrimSpace(endpoint.Peek()); v != "" && !strings.Contains(v, "://") {
+							endpoint.Set("https://" + v)
+						}
+					})
+				})
+				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.field("REGION", true, region, p, false) })
+			})
+			native.Row().Style(s.Gap(8)).Children(func() {
+				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.field("ACCESS KEY ID", false, accessID, p, false) })
+				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.field("ACCESS KEY SECRET", false, secret, p, true) })
+			})
 		})
-		a.field("BUCKET", false, bucket, p, false)
-		a.field("ACCESS KEY ID", false, accessID, p, false)
-		a.field("ACCESS KEY SECRET", false, secret, p, true)
-		a.field("REGION", true, region, p, false)
 	})
 	native.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
 		native.Button(a.t("Close")).OnClick(func() { a.show("") })
-		native.PrimaryButton("").Disabled(func() bool { return a.busy.Has("mount") }).Style(s.Gap(6), s.Dynamic(func() s.Attr {
-			if a.done.Has("mount") {
-				return s.Of(s.Background(s.Palette.Success), s.Hover(s.Background(s.Palette.Success)), s.BorderColor(s.Palette.Success))
-			}
-			return s.Of()
-		}), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 140 * time.Millisecond, Ease: native.EaseOut}})).OnClick(func() {
+		a.actionButton(true, "mount", a.t("Mount"), func() {
 			m := backend.Mount{Path: strings.TrimSpace(mountPath.Peek()), Kind: kind.Peek(), Name: strings.TrimSpace(name.Peek()), Endpoint: strings.TrimSpace(endpoint.Peek()), Bucket: strings.TrimSpace(bucket.Peek()), AccessKeyID: accessID.Peek(), AccessKeySecret: secret.Peek(), Region: strings.TrimSpace(region.Peek())}
 			if m.Path == "" {
 				a.showError(a.t("Mount path is required"))
@@ -386,15 +403,6 @@ func (a *App) mountsModal(p palette) {
 			}, func() {
 				a.loadSelected()
 				time.AfterFunc(450*time.Millisecond, func() { a.winCtx.Post(func() { a.show("") }) })
-			})
-		}).Children(func() {
-			native.Show(func() bool { return a.busy.Has("mount") }, func() {
-				native.Spinner().Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.AccentText))
-			})
-			native.Show(func() bool { return a.done.Has("mount") && !a.busy.Has("mount") }, func() {
-				native.Icon(iconCheck).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.AccentText))
-			}, func() {
-				native.Text(func() string { return a.t("Mount %s", kind.Get()) })
 			})
 		})
 	})
@@ -537,29 +545,80 @@ func (a *App) accessModal(p palette) {
 	if url == "" {
 		url = "https://" + inst.WorkerID + ".workers.dev"
 	}
-	copyLine := func(label, value string) {
+	copyLine := func(label, value string, divider bool) {
 		key := "copy:" + label
-		native.Text(a.t(label)).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(p.muted), s.Margin(8, 0, 0, 0))
-		native.Row().Style(s.Align(s.Center), s.Gap(6), s.Padding(8), s.Radius(6), s.Background(p.wash)).Children(func() {
-			native.Text(value).Style(s.Grow(1), s.MinWidth(0), s.FontSize(11), s.Font("monospace"), s.TextColor(p.text), s.MaxLines(1))
-			a.actionButton(false, key, a.t("Copy"), func() {
+		rowStyle := []s.Attr{s.Align(s.Center), s.Gap(8), s.Padding(8, 10)}
+		if divider {
+			rowStyle = append(rowStyle, s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.border))
+		}
+		native.Row().Style(rowStyle...).Children(func() {
+			native.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				native.Text(a.t(label)).Style(s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(p.subtle))
+				native.Text(value).Style(s.FontSize(12), s.Font("monospace"), s.TextColor(p.text), s.MaxLines(1))
+			})
+			native.ButtonBase().Label(a.t("Copy")).Tooltip(a.t("Copy")).Style(s.Width(26), s.Height(26), s.Padding(0), s.Radius(6), s.Hover(s.Background(p.hover)), s.Dynamic(func() s.Attr {
+				if a.done.Has(key) {
+					return s.TextColor(p.success)
+				}
+				return s.TextColor(p.muted)
+			})).OnClick(func() {
 				if err := mygo.Clipboard.Write(transfer.TextData(value)); err != nil {
 					a.showError(err.Error())
 				} else {
 					a.flashDone(key)
 				}
-			}, s.FontSize(11))
+			}).Children(func() {
+				native.Icon(func() *native.SVG {
+					if a.done.Has(key) {
+						return iconCheck
+					}
+					return iconCopy
+				}).Style(s.Width(14), s.Height(14))
+			})
 		})
 	}
-	copyLine("WORKER ID", inst.WorkerID)
-	copyLine("WORKER URL", url)
-	if len(inst.Domains) > 0 {
-		copyLine("CUSTOM DOMAIN", "https://"+inst.Domains[0].Hostname)
-	}
-	if inst.Username != "" {
-		copyLine("USERNAME", inst.Username)
-	}
-	native.Button(a.t("Close")).OnClick(func() { a.show("") })
+	native.Column().Style(s.Radius(8), s.Background(p.wash), s.BorderWidth(1), s.BorderColor(p.border)).Children(func() {
+		copyLine("WORKER ID", inst.WorkerID, false)
+		copyLine("WORKER URL", url, true)
+		if len(inst.Domains) > 0 {
+			copyLine("CUSTOM DOMAIN", "https://"+inst.Domains[0].Hostname, true)
+		}
+	})
+	user := native.NewSignal(inst.Username)
+	password := native.NewSignal("")
+	native.Column().Style(s.Gap(8), s.Margin(4, 0, 0, 0), s.Padding(12, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(p.border)).Children(func() {
+		native.Text(a.t("UPDATE CREDENTIALS")).Style(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(p.muted))
+		native.Row().Style(s.Gap(8)).Children(func() {
+			native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.field("USERNAME", false, user, p, false) })
+			native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.field("PASSWORD", false, password, p, true) })
+		})
+	})
+	native.Row().Style(s.Justify(s.End), s.Gap(8), s.Margin(4, 0, 0, 0)).Children(func() {
+		native.Button(a.t("Close")).OnClick(func() { a.show("") })
+		a.actionButton(true, "creds", a.t("Save"), func() {
+			userValue, passwordValue := strings.TrimSpace(user.Peek()), password.Peek()
+			if userValue == "" || passwordValue == "" {
+				a.showError(a.t("Enter both username and password"))
+				return
+			}
+			var updated backend.Instance
+			a.run("creds", func() error {
+				var err error
+				updated, err = a.client.Deploy(inst.Tag, userValue, passwordValue)
+				return err
+			}, func() {
+				next := slices.Clone(a.instances.Peek())
+				for i := range next {
+					if next[i].Tag == inst.Tag {
+						next[i].URL, next[i].WorkerID, next[i].Version, next[i].Username = updated.URL, updated.WorkerID, updated.Version, userValue
+						break
+					}
+				}
+				a.instances.Set(next)
+				password.Set("")
+			})
+		})
+	})
 }
 
 func (a *App) sharesModal(p palette) {
@@ -598,11 +657,13 @@ func (a *App) sharesModal(p palette) {
 
 func (a *App) destroyModal(p palette) {
 	inst, _ := a.instance()
+	confirm := native.NewSignal("")
 	a.modalTitle(a.t("Destroy Instance"), a.t("This permanently removes the instance and its files."), p)
 	native.Text(a.t("Destroy “%s”?", inst.Tag)).Style(s.FontSize(13), s.TextColor(p.danger))
+	native.TextInput(confirm).Placeholder(inst.Tag).Style(s.Height(32), s.Width(s.Fill), s.FontSize(12), s.BorderColor(p.border), s.Background(p.base))
 	native.Row().Style(s.Justify(s.End), s.Gap(8), s.Margin(8, 0, 0, 0)).Children(func() {
 		native.Button(a.t("Cancel")).OnClick(func() { a.show("") })
-		a.actionButton(true, "destroy", a.t("Destroy"), func() {
+		native.PrimaryButton("").Disabled(func() bool { return confirm.Get() != inst.Tag || a.busy.Has("destroy") }).Style(s.Gap(6), s.Background(liveColors.danger)).OnClick(func() {
 			a.run("destroy", func() error {
 				return a.client.Destroy(inst.Tag)
 			}, func() {
@@ -621,7 +682,12 @@ func (a *App) destroyModal(p palette) {
 				a.loadSelected()
 				time.AfterFunc(450*time.Millisecond, func() { a.winCtx.Post(func() { a.show("") }) })
 			})
-		}, s.Background(liveColors.danger))
+		}).Children(func() {
+			native.Show(func() bool { return a.busy.Has("destroy") }, func() {
+				native.Spinner().Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.AccentText))
+			})
+			native.Text(a.t("Destroy"))
+		})
 	})
 }
 
