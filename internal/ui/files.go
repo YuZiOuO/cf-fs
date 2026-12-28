@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	native "github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
+	"golang.org/x/sync/errgroup"
 )
 
 func (a *App) currentFiles() []backend.File {
@@ -55,17 +57,41 @@ func (a *App) currentFiles() []backend.File {
 
 func (a *App) files() {
 	folderOpen := native.NewSignal(false)
+	dragOver := native.NewSignal(false)
 	selectedItems := func() []backend.File {
-		entries := a.entries.Peek()
-		out := make([]backend.File, 0, a.selectedFiles.PeekLen())
-		for _, p := range a.selectedFiles.PeekKeys() {
-			if i := slices.IndexFunc(entries, func(f backend.File) bool { return f.Path == p }); i >= 0 {
-				out = append(out, entries[i])
+		return slices.DeleteFunc(slices.Clone(a.entries.Peek()), func(e backend.File) bool { return !a.selectedFiles.PeekHas(e.Path) })
+	}
+	native.Column().ContextMenu(func(m *native.Menu) {
+		if a.selectedInstance.Peek() == "" {
+			return
+		}
+		m.Item(a.t("New Folder")).OnClick(func() { folderOpen.Set(true) })
+		m.Item(a.t("Multiple files")).OnClick(func() { a.upload() })
+		m.Item(a.t("Folders")).OnClick(func() { a.uploadFolders() })
+		m.Separator()
+		m.Item(a.t("Refresh files")).OnClick(a.loadSelected)
+	}).OnFileDragOver(dragOver.Set).OnFileDrop(func(paths []string) {
+		dragOver.Set(false)
+		if a.selectedInstance.Peek() == "" || len(paths) == 0 {
+			return
+		}
+		var files, dirs []string
+		for _, p := range paths {
+			if info, err := os.Stat(p); err == nil {
+				if info.IsDir() {
+					dirs = append(dirs, p)
+				} else {
+					files = append(files, p)
+				}
 			}
 		}
-		return out
-	}
-	native.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Background(liveColors.base), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
+		if len(files) > 0 {
+			a.upload(files...)
+		}
+		if len(dirs) > 0 {
+			a.uploadFolders(dirs...)
+		}
+	}).Style(s.Position(s.Relative), s.Grow(1), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Background(liveColors.base), native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}})).Children(func() {
 		native.Show(func() bool { return len(a.instances.Get()) == 0 }, func() {
 			native.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
 				native.Icon(iconDatabase).Style(s.Width(28), s.Height(28), s.TextColor(liveColors.subtle))
@@ -111,17 +137,15 @@ func (a *App) files() {
 				}).Children(func() {
 					native.Icon(iconArrowLeft).Style(s.Width(14), s.Height(14))
 				})
-				folderBtn := native.PrimaryButton("").Label(a.t("New folder")).Tooltip(a.t("New folder")).Style(toolBtn...).OnClick(func() { folderOpen.Set(!folderOpen.Peek()) }).Children(func() {
+				a.inputPopover(native.Button("").Label(a.t("New folder")).Tooltip(a.t("New folder")).Style(toolBtn...).OnClick(func() { folderOpen.Set(!folderOpen.Peek()) }).Children(func() {
 					native.Icon(iconFolderPlus).Style(s.Width(14), s.Height(14))
-				})
-				a.inputPopover(folderBtn, folderOpen, "folder", "", native.Placement{Side: native.SideBottom, Align: s.Start}, func(name string) error {
+				}), folderOpen, "folder", "", native.Placement{Side: native.SideBottom, Align: s.Start}, func(name string) error {
 					return a.client.CreateDir(a.selectedInstance.Peek(), a.path.Peek(), name)
 				})
 				uploadOpen := native.NewSignal(false)
-				uploadBtn := native.PrimaryButton("").Label(a.t("Upload")).Tooltip(a.t("Upload")).Style(toolBtn...).OnClick(func() { uploadOpen.Set(!uploadOpen.Peek()) }).Children(func() {
+				native.Popover(native.PrimaryButton("").Label(a.t("Upload")).Tooltip(a.t("Upload")).Style(toolBtn...).OnClick(func() { uploadOpen.Set(!uploadOpen.Peek()) }).Children(func() {
 					native.Icon(iconUpload).Style(s.Width(14), s.Height(14))
-				})
-				native.Popover(uploadBtn, uploadOpen, func(panel native.Element) {
+				}), uploadOpen, func(panel native.Element) {
 					panel.Style(s.Width(164), s.Padding(4), s.Gap(2), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.12)}), popoverMotion(-4))
 					itemStyle := []s.Attr{s.Width(s.Fill), s.Height(28), s.Padding(0, 8), s.Gap(8), s.Justify(s.Start), s.FontSize(12), s.BorderWidth(0), s.Background(s.Transparent), s.Hover(s.Background(s.Palette.SurfaceHover))}
 					native.Button("").Label(a.t("Multiple files")).Style(itemStyle...).OnClick(func() {
@@ -143,24 +167,11 @@ func (a *App) files() {
 					native.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 						native.Box().Style(s.Width(6))
 						icon(iconDownload, a.t("Download selected"), func() { a.download(selectedItems()...) })
+						icon(iconLink, a.t("Share selected"), func() { a.show("share", selectedItems()...) })
 						icon(iconCopy, a.t("Copy selected"), func() { a.show("copy", selectedItems()...) })
 						icon(iconMove, a.t("Move selected"), func() { a.show("move", selectedItems()...) })
-						icon(iconLink, a.t("Share selected"), func() { a.show("share", selectedItems()...) })
-						native.Show(func() bool { return a.busy.Has("delete") }, func() {
-							native.Box().Style(s.Width(27), s.Height(26), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-								native.Spinner().Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Danger))
-							})
-						}, func() {
-							icon(iconTrash, a.t("Delete selected"), func() {
-								instID, targets := a.selectedInstance.Peek(), selectedItems()
-								a.run("delete", func() error {
-									return a.client.Delete(instID, targets)
-								}, func() {
-									a.selectedFiles.Clear()
-									a.loadSelected()
-								})
-							}).Style(s.TextColor(s.Palette.Danger))
-						})
+						deleteOpen := native.NewSignal(false)
+						a.deletePopover(icon(iconTrash, a.t("Delete selected"), func() { deleteOpen.Set(!deleteOpen.Peek()) }).Style(s.TextColor(s.Palette.Danger)), deleteOpen, "delete", native.Placement{Side: native.SideBottom, Align: s.Start}, selectedItems)
 					})
 				})
 				native.Box().Style(s.Grow(1))
@@ -169,9 +180,8 @@ func (a *App) files() {
 				})
 				native.Button("").Label(a.t("Sort files")).Tooltip(a.t("Sort files")).Style(toolBtn...).PopoverMenuButton(func(m *native.Menu) {
 					for _, option := range []sortMode{sortByName, sortBySize, sortByModified} {
-						choice := option
-						m.Item(a.t(strings.ToUpper(string(choice[:1])) + string(choice[1:]))).Checked(a.sort.Peek() == choice).OnClick(func() {
-							a.sort.Set(choice)
+						m.Item(a.t(strings.ToUpper(string(option[:1])) + string(option[1:]))).Checked(a.sort.Peek() == option).OnClick(func() {
+							a.sort.Set(option)
 						})
 					}
 				}, native.PopoverMenuButtonOptions{Placement: native.Placement{Side: native.SideBottom, Align: s.End}}).Children(func() {
@@ -186,7 +196,31 @@ func (a *App) files() {
 				})
 			})
 			native.Row().Style(s.Height(30), s.Padding(0, 16), s.Align(s.Center), s.Gap(4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
-				native.Box().Style(s.Width(24))
+				allSelected := func() bool {
+					n := len(a.currentFiles())
+					return n > 0 && a.selectedFiles.Len() == n
+				}
+				native.ButtonBase().Label(a.t("Select all")).Tooltip(a.t("Select all")).Style(s.Width(24), s.Height(24), s.Padding(0), s.TextColor(s.Palette.TextMuted)).OnClick(func() {
+					if allSelected() {
+						a.selectedFiles.Clear()
+						return
+					}
+					for _, f := range a.currentFiles() {
+						a.selectedFiles.Add(f.Path)
+					}
+				}).Children(func() {
+					native.Icon(func() *native.SVG {
+						if allSelected() {
+							return iconChecked
+						}
+						return iconSquare
+					}).Style(s.Width(16), s.Height(16), s.Dynamic(func() s.Attr {
+						if allSelected() {
+							return s.TextColor(s.Palette.Accent)
+						}
+						return s.TextColor(s.Palette.TextMuted)
+					}))
+				})
 				native.Text(a.t("NAME")).Style(s.Grow(1), s.MinWidth(0), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(liveColors.subtle))
 				native.Text(a.t("SIZE")).Style(s.Width(90), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(liveColors.subtle))
 				native.Text(a.t("MODIFIED")).Style(s.Width(116), s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(liveColors.subtle))
@@ -194,29 +228,38 @@ func (a *App) files() {
 			})
 			native.Show(func() bool { return len(a.currentFiles()) == 0 }, func() {
 				p := liveColors
-				native.Show(func() bool {
-					tag := a.selectedInstance.Get()
-					for _, inst := range a.instances.Get() {
-						if inst.Tag == tag {
-							return len(inst.Mounts) == 0
+				native.Dynamic(func() {
+					if a.loading.Get() > 0 {
+						native.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							native.Spinner().Label(a.t("Loading...")).Style(s.Width(20), s.Height(20), s.TextColor(p.subtle))
+						})
+						return
+					}
+					noMount := true
+					if tag := a.selectedInstance.Get(); tag != "" {
+						for _, inst := range a.instances.Get() {
+							if inst.Tag == tag {
+								noMount = len(inst.Mounts) == 0
+								break
+							}
 						}
 					}
-					return true
-				}, func() {
-					native.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-						native.Icon(iconDatabase).Style(s.Width(28), s.Height(28), s.TextColor(p.subtle))
-						native.Text(a.t("No storage mounted")).Style(s.FontSize(14), s.TextColor(p.text))
-						native.Text(a.t("Mount an R2 or S3 bucket to start storing files.")).Style(s.FontSize(12), s.TextColor(p.subtle))
-						native.PrimaryButton(a.t("Add Mount")).Style(s.Margin(8, 0, 0, 0)).OnClick(func() { a.show("mounts") })
-					})
-				}, func() {
+					if noMount {
+						native.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+							native.Icon(iconDatabase).Style(s.Width(28), s.Height(28), s.TextColor(p.subtle))
+							native.Text(a.t("No storage mounted")).Style(s.FontSize(14), s.TextColor(p.text))
+							native.Text(a.t("Mount an R2 or S3 bucket to start storing files.")).Style(s.FontSize(12), s.TextColor(p.subtle))
+							native.PrimaryButton(a.t("Add Mount")).Style(s.Margin(8, 0, 0, 0)).OnClick(func() { a.show("mounts") })
+						})
+						return
+					}
 					native.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
 						native.Icon(iconFolder).Style(s.Width(28), s.Height(28), s.TextColor(p.subtle))
 						native.Text(a.t("This folder is empty")).Style(s.FontSize(14), s.TextColor(p.text))
 						native.Text(a.t("Add a folder or upload a file to get started.")).Style(s.FontSize(12), s.TextColor(p.subtle))
 						native.Row().Style(s.Gap(8), s.Margin(8, 0, 0, 0)).Children(func() {
 							native.Button(a.t("New Folder")).OnClick(func() { folderOpen.Set(true) })
-							native.PrimaryButton(a.t("Upload")).OnClick(a.upload)
+							native.PrimaryButton(a.t("Upload")).OnClick(func() { a.upload() })
 						})
 					})
 				})
@@ -228,12 +271,41 @@ func (a *App) files() {
 				})
 			})
 		})
+		native.Show(func() bool { return dragOver.Get() && a.selectedInstance.Get() != "" }, func() {
+			native.Column().Style(s.Position(s.Absolute), s.Top(8), s.Right(8), s.Bottom(8), s.Left(8), s.Radius(8), s.Align(s.Center), s.Justify(s.Center), s.Gap(8), s.Background(s.Palette.Accent.Alpha(0.08)), s.BorderWidth(2), s.BorderColor(s.Palette.Accent)).Children(func() {
+				native.Icon(iconUpload).Style(s.Width(28), s.Height(28), s.TextColor(s.Palette.Accent))
+				native.Text(a.t("Drop to upload")).Style(s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(s.Palette.Accent))
+			})
+		})
 	})
 }
 
 func (a *App) fileRow(f *native.Store[backend.File]) {
 	hovered := native.NewSignal(false)
-	native.Row().OnHover(hovered.Set).Style(s.Height(34), s.Padding(0, 4), s.Align(s.Center), s.Gap(4), s.Radius(6), s.Dynamic(func() s.Attr {
+	renameOpen := native.NewSignal(false)
+	deleteOpen := native.NewSignal(false)
+	rowTargets := func() []backend.File {
+		item := f.Peek()
+		if a.selectedFiles.PeekHas(item.Path) && a.selectedFiles.PeekLen() > 1 {
+			if out := slices.DeleteFunc(slices.Clone(a.entries.Peek()), func(e backend.File) bool { return !a.selectedFiles.PeekHas(e.Path) }); len(out) > 0 {
+				return out
+			}
+		}
+		return []backend.File{item}
+	}
+	native.Row().ContextMenu(func(m *native.Menu) {
+		targets := rowTargets()
+		m.Item(a.t("Download")).OnClick(func() { a.download(targets...) })
+		m.Item(a.t("Share")).OnClick(func() { a.show("share", targets...) })
+		m.Separator()
+		if len(targets) == 1 {
+			m.Item(a.t("Rename")).OnClick(func() { renameOpen.Set(true) })
+		}
+		m.Item(a.t("Copy")).OnClick(func() { a.show("copy", targets...) })
+		m.Item(a.t("Move")).OnClick(func() { a.show("move", targets...) })
+		m.Separator()
+		m.Item(a.t("Delete")).Danger().OnClick(func() { deleteOpen.Set(true) })
+	}).OnHover(hovered.Set).Style(s.Height(34), s.Padding(0, 4), s.Align(s.Center), s.Gap(4), s.Radius(6), s.Dynamic(func() s.Attr {
 		p := liveColors
 		bg := s.Transparent
 		if a.selectedFiles.Has(f.Get().Path) {
@@ -247,7 +319,12 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 					return iconChecked
 				}
 				return iconSquare
-			}).Style(s.Width(16), s.Height(16))
+			}).Style(s.Width(16), s.Height(16), s.Dynamic(func() s.Attr {
+				if a.selectedFiles.Has(f.Get().Path) {
+					return s.TextColor(s.Palette.Accent)
+				}
+				return s.TextColor(s.Palette.TextMuted)
+			}))
 		})
 		native.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(32), s.Align(s.Center), s.Gap(8)).OnPointer(func(ev native.PointerEvent) {
 			if ev.Kind != native.PointerRelease || ev.Button != 0 {
@@ -277,19 +354,25 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 			}
 			native.Icon(glyph).Style(s.Width(16), s.Height(16), s.TextColor(color))
 			native.Text(func() string { return path.Base(f.Get().Path) }).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.MaxLines(1), s.MinWidth(0))
-			native.Dynamic(func() {
-				tag := a.selectedInstance.Get()
-				for _, inst := range a.instances.Get() {
-					if inst.Tag != tag {
-						continue
-					}
-					for _, m := range inst.Mounts {
-						if m.Path == f.Peek().Path {
-							native.Text(m.Kind).Style(s.FontSize(10), s.TextColor(s.Palette.TextMuted), s.Padding(2, 5), s.Radius(8), s.Background(liveColors.wash))
+			if f.Peek().Dir {
+				native.Dynamic(func() {
+					tag := a.selectedInstance.Get()
+					for _, inst := range a.instances.Get() {
+						if inst.Tag != tag {
+							continue
+						}
+						for _, m := range inst.Mounts {
+							if m.Path == f.Peek().Path {
+								c := s.Hex("#0D9488")
+								if strings.EqualFold(m.Kind, "R2") {
+									c = s.Hex("#F38020")
+								}
+								native.Text(m.Kind).Style(s.FontSize(10), s.FontWeight(s.Medium), s.TextColor(c), s.Padding(2, 5), s.Radius(8), s.Background(c.Alpha(0.12)))
+							}
 						}
 					}
-				}
-			})
+				})
+			}
 		})
 		native.Text(func() string {
 			v := f.Get()
@@ -299,42 +382,47 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 			return humanize.IBytes(uint64(max(0, v.Size)))
 		}).Style(s.Width(90), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 		native.Text(func() string { return f.Get().Modified.Format(a.t("Jan 2, 2006")) }).Style(s.Width(116), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
-		renameOpen := native.NewSignal(false)
 		native.Row().Style(s.Width(144), s.Justify(s.End), s.Align(s.Center)).Children(func() {
 			native.Show(func() bool {
 				p := f.Peek().Path
-				return hovered.Get() || renameOpen.Get() || a.busy.Has("delete:"+p) || a.done.Has("copy:"+p)
+				return hovered.Get() || renameOpen.Get() || deleteOpen.Get() || a.busy.Has("delete:"+p) || a.done.Has("copy:"+p)
 			}, func() {
 				native.Row().Style(s.Gap(2), s.Align(s.Center)).Children(func() {
 					icon(iconDownload, a.t("Download"), func() { a.download(f.Peek()) }).Style(s.Width(22), s.Height(22))
 					icon(iconLink, a.t("Share"), func() { a.show("share", f.Peek()) }).Style(s.Width(22), s.Height(22))
-					renameBtn := icon(iconPencil, a.t("Rename"), func() { renameOpen.Set(!renameOpen.Peek()) }).Style(s.Width(22), s.Height(22))
-					a.inputPopover(renameBtn, renameOpen, "rename:"+f.Peek().Path, path.Base(f.Peek().Path), native.Placement{Side: native.SideBottom, Align: s.End}, func(name string) error {
+					a.inputPopover(icon(iconPencil, a.t("Rename"), func() { renameOpen.Set(!renameOpen.Peek()) }).Style(s.Width(22), s.Height(22)), renameOpen, "rename:"+f.Peek().Path, path.Base(f.Peek().Path), native.Placement{Side: native.SideBottom, Align: s.End}, func(name string) error {
 						item := f.Peek()
 						return a.client.Rename(item.InstanceID, item.Path, name)
 					})
 					icon(iconCopy, a.t("Copy"), func() { a.show("copy", f.Peek()) }).Style(s.Width(22), s.Height(22))
 					icon(iconMove, a.t("Move"), func() { a.show("move", f.Peek()) }).Style(s.Width(22), s.Height(22))
-					native.Show(func() bool { return a.busy.Has("delete:" + f.Peek().Path) }, func() {
-						native.Box().Style(s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-							native.Spinner().Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
-						})
-					}, func() {
-						icon(iconTrash, a.t("Delete"), func() {
-							item := f.Peek()
-							instID := a.selectedInstance.Peek()
-							a.run("delete:"+item.Path, func() error {
-								return a.client.Delete(instID, []backend.File{item})
-							}, func() {
-								a.selectedFiles.Clear()
-								a.loadSelected()
-							})
-						}).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Danger))
-					})
+					a.deletePopover(icon(iconTrash, a.t("Delete"), func() { deleteOpen.Set(!deleteOpen.Peek()) }).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Danger)), deleteOpen, "delete:"+f.Peek().Path, native.Placement{Side: native.SideBottom, Align: s.End}, rowTargets)
 				})
 			})
 		})
 	})
+}
+
+func (a *App) deletePopover(anchor native.Element, open *native.Signal[bool], key string, place native.Placement, getTargets func() []backend.File) {
+	native.Popover(anchor, open, func(panel native.Element) {
+		panel.Style(s.Padding(6), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.12)}), popoverMotion(-4))
+		targets := getTargets()
+		label := a.t("Delete")
+		if len(targets) > 1 {
+			label = label + " " + strconv.Itoa(len(targets))
+		}
+		a.actionButton(true, key, label, func() {
+			a.run(key, func() error { return a.client.Delete(a.selectedInstance.Peek(), targets) }, func() {
+				open.Set(false)
+				a.selectedFiles.Clear()
+				next := slices.DeleteFunc(slices.Clone(a.entries.Peek()), func(f backend.File) bool {
+					return slices.ContainsFunc(targets, func(t backend.File) bool { return t.Path == f.Path })
+				})
+				a.dirCache[strconv.FormatInt(a.session, 10)+":"+a.selectedInstance.Peek()+":"+a.path.Peek()] = next
+				a.entries.Set(next)
+			})
+		}, s.Height(28), s.Padding(0, 12), s.FontSize(12), s.Background(s.Palette.Danger))
+	}, place)
 }
 
 func (a *App) inputPopover(anchor native.Element, open *native.Signal[bool], key, initial string, place native.Placement, submit func(string) error) {
@@ -395,13 +483,16 @@ func (a *App) inputPopover(anchor native.Element, open *native.Signal[bool], key
 	}, place)
 }
 
-func (a *App) upload() {
+func (a *App) upload(paths ...string) {
 	instID, curPath := a.selectedInstance.Peek(), a.path.Peek()
 	go func() {
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: a.t("Upload files"), Multiple: true})
-		if err != nil {
-			a.winCtx.Post(func() { a.handleRemoteError(err) })
-			return
+		if len(paths) == 0 {
+			var err error
+			paths, err = mygo.Dialog.Open(mygo.OpenDialogOptions{Title: a.t("Upload files"), Multiple: true})
+			if err != nil {
+				a.winCtx.Post(func() { a.handleRemoteError(err) })
+				return
+			}
 		}
 		if len(paths) > 0 {
 			a.winCtx.Post(func() { a.pop.Set(true) })
@@ -409,15 +500,19 @@ func (a *App) upload() {
 		for _, local := range paths {
 			name := filepath.Base(local)
 			remote := path.Join(curPath, name)
+			var size int64
+			if info, err := os.Stat(local); err == nil {
+				size = info.Size()
+			}
 			a.tx.Enqueue(
 				backend.Transfer{Name: name, Direction: "upload"},
-				0,
+				size,
 				func(ctx context.Context) (*http.Response, error) {
 					return a.client.Upload(ctx, instID, remote, local)
 				},
 				func() {
 					a.winCtx.Post(func() {
-						if a.selectedInstance.Peek() == instID && a.path.Peek() == curPath {
+						if a.selectedInstance.Peek() == instID && a.path.Peek() == curPath && a.loading.Peek() == 0 {
 							a.loadSelected()
 						}
 					})
@@ -428,16 +523,24 @@ func (a *App) upload() {
 	}()
 }
 
-func (a *App) uploadFolders() {
+func (a *App) uploadFolders(roots ...string) {
 	instID, curPath := a.selectedInstance.Peek(), a.path.Peek()
 	go func() {
-		roots, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: a.t("Upload folders"), Directory: true, Multiple: true})
-		if err != nil {
-			a.winCtx.Post(func() { a.handleRemoteError(err) })
-			return
+		if len(roots) == 0 {
+			var err error
+			roots, err = mygo.Dialog.Open(mygo.OpenDialogOptions{Title: a.t("Upload folders"), Directory: true, Multiple: true})
+			if err != nil {
+				a.winCtx.Post(func() { a.handleRemoteError(err) })
+				return
+			}
 		}
-		type item struct{ local, remote, name, group string }
+		type item struct {
+			local, remote, name, group string
+			size                       int64
+		}
 		var files []item
+		dirsByDepth := map[int][]string{}
+		maxDepth := 0
 		for _, root := range roots {
 			base := filepath.Base(root)
 			group := uuid.NewString()
@@ -455,18 +558,36 @@ func (a *App) uploadFolders() {
 				}
 				remote := path.Join(curPath, name)
 				if entry.IsDir() {
-					if err := a.client.CreateDir(instID, path.Dir(remote), path.Base(remote)); err != nil {
-						var apiErr *backend.APIError
-						if !errors.As(err, &apiErr) || !strings.EqualFold(apiErr.Code, "EEXIST") {
-							return err
-						}
-					}
+					d := strings.Count(remote, "/")
+					dirsByDepth[d] = append(dirsByDepth[d], remote)
+					maxDepth = max(maxDepth, d)
 					return nil
 				}
-				files = append(files, item{local: p, remote: remote, name: name, group: group})
+				var size int64
+				if info, err := entry.Info(); err == nil {
+					size = info.Size()
+				}
+				files = append(files, item{local: p, remote: remote, name: name, group: group, size: size})
 				return nil
 			})
 			if err != nil {
+				a.winCtx.Post(func() { a.handleRemoteError(err) })
+				return
+			}
+		}
+		for d := 0; d <= maxDepth; d++ {
+			var g errgroup.Group
+			g.SetLimit(6)
+			for _, remote := range dirsByDepth[d] {
+				g.Go(func() error {
+					err := a.client.CreateDir(instID, path.Dir(remote), path.Base(remote))
+					if apiErr, ok := errors.AsType[*backend.APIError](err); ok && strings.EqualFold(apiErr.Code, "EEXIST") {
+						return nil
+					}
+					return err
+				})
+			}
+			if err := g.Wait(); err != nil {
 				a.winCtx.Post(func() { a.handleRemoteError(err) })
 				return
 			}
@@ -478,16 +599,15 @@ func (a *App) uploadFolders() {
 			}
 		})
 		for _, f := range files {
-			remote, local := f.remote, f.local
 			a.tx.Enqueue(
 				backend.Transfer{Name: f.name, Direction: "upload", Group: f.group},
-				0,
+				f.size,
 				func(ctx context.Context) (*http.Response, error) {
-					return a.client.Upload(ctx, instID, remote, local)
+					return a.client.Upload(ctx, instID, f.remote, f.local)
 				},
 				func() {
 					a.winCtx.Post(func() {
-						if a.selectedInstance.Peek() == instID && a.path.Peek() == path.Dir(remote) {
+						if a.selectedInstance.Peek() == instID && a.path.Peek() == path.Dir(f.remote) && a.loading.Peek() == 0 {
 							a.loadSelected()
 						}
 					})

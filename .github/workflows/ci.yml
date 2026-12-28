@@ -6,12 +6,9 @@ on:
 jobs:
   ci:
     strategy:
-      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    env:
-      GOTOOLCHAIN: auto
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -19,9 +16,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: bun install
+      - run: bun run gen
       - shell: bash
-        run: |
-          bun run gen
-          go vet ./...
-          go test ./...
-          go build .
+        run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build .
