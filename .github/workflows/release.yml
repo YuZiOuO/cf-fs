@@ -1,26 +1,30 @@
 on:
   push:
-    branches: [main]
+    branches: [main, canary]
 
 permissions:
   contents: write
+  issues: write
   pull-requests: write
 
 jobs:
-  release-please:
+  semantic-release:
     runs-on: ubuntu-latest
     outputs:
-      release_created: ${{ steps.release.outputs.release_created }}
-      tag_name: ${{ steps.release.outputs.tag_name }}
+      published: ${{ steps.release.outputs.new_release_published }}
+      tag: ${{ steps.release.outputs.new_release_git_tag }}
     steps:
-      - uses: googleapis/release-please-action@v4
-        id: release
+      - uses: actions/checkout@v4
         with:
-          release-type: go
+          fetch-depth: 0
+      - uses: cycjimmy/semantic-release-action@v4
+        id: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   release:
-    needs: release-please
-    if: ${{ needs.release-please.outputs.release_created }}
+    needs: semantic-release
+    if: ${{ needs.semantic-release.outputs.published == 'true' }}
     strategy:
       matrix:
         include:
@@ -34,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ needs.semantic-release.outputs.tag }}
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-go@v5
@@ -47,5 +51,5 @@ jobs:
           args: build --single-target --clean --output ${{ matrix.artifact }}
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.release-please.outputs.tag_name }}
+          tag_name: ${{ needs.semantic-release.outputs.tag }}
           files: ${{ matrix.artifact }}
