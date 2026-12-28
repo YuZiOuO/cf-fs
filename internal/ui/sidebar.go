@@ -13,10 +13,7 @@ import (
 )
 
 func (a *App) sidebar() {
-	toggleTheme := func() {
-		a.dark = !a.dark
-		native.Current().SetTheme(theme(a.dark))
-	}
+	toggleTheme := func() { a.dark.Set(!a.dark.Peek()) }
 	concurrencyOpen := native.NewSignal(false)
 	native.Column().Style(s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
 		w, bw := float32(232), float32(1)
@@ -34,13 +31,30 @@ func (a *App) sidebar() {
 		native.Row().Style(s.Height(40), s.Padding(0, 8), s.Align(s.Center), s.Gap(4), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 			icon(iconPlus, a.t("Deploy new instance"), func() { a.show("deploy") })
 			icon(iconTheme, a.t("Toggle theme"), toggleTheme)
-			native.Popover(icon(iconSliders, a.t("Max concurrent transfers"), func() { concurrencyOpen.Set(!concurrencyOpen.Peek()) }), concurrencyOpen, func(panel native.Element) {
-				panel.Style(s.Width(200), s.Padding(12), s.Gap(8), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.12)}), popoverMotion(4))
-				native.Row().Style(s.Align(s.Center)).Children(func() {
-					native.Text(a.t("Max transfers")).Style(s.Grow(1), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
-					native.Text(func() string { return fmt.Sprintf("%.0f", a.concurrency.Get()) }).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
+			native.Popover(icon(iconSliders, a.t("Preferences"), func() { concurrencyOpen.Set(!concurrencyOpen.Peek()) }), concurrencyOpen, func(panel native.Element) {
+				panel.Style(s.Width(240), s.Padding(12), s.Gap(10), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.12)}), popoverMotion(4))
+				native.Column().Style(s.Gap(6)).Children(func() {
+					native.Row().Style(s.Align(s.Center)).Children(func() {
+						native.Text(a.t("Max transfers")).Style(s.Grow(1), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+						native.Text(func() string { return fmt.Sprintf("%.0f", a.concurrency.Get()) }).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
+					})
+					native.StepSlider(a.concurrency, 1, 8, 1).Label(a.t("Max concurrent transfers")).Style(s.Width(s.Fill))
 				})
-				native.StepSlider(a.concurrency, 1, 8, 1).Label(a.t("Max concurrent transfers")).Style(s.Width(s.Fill))
+				native.Column().Style(s.Gap(6), s.Padding(10, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+					native.Text(a.t("Download folder")).Style(s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+					native.ButtonBase().Tooltip(a.downloadDir.Get).Style(s.Width(s.Fill), s.Padding(6, 8), s.Radius(6), s.Align(s.Center), s.Justify(s.Start), s.Gap(6), s.Background(liveColors.wash), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Hover(s.Background(s.Palette.SurfaceHover))).OnClick(func() {
+						go func() {
+							dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Title: a.t("Download folder"), Directory: true})
+							if err != nil || len(dirs) == 0 || dirs[0] == "" {
+								return
+							}
+							a.winCtx.Post(func() { a.downloadDir.Set(dirs[0]) })
+						}()
+					}).Children(func() {
+						native.Icon(iconFolder).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
+						native.Text(a.downloadDir.Get).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.FontSize(11), s.Font("monospace"), s.TextColor(s.Palette.TextMuted))
+					})
+				})
 			}, native.Placement{Side: native.SideTop, Align: s.Start})
 			native.Box().Style(s.Grow(1))
 			native.Text(func() string {
