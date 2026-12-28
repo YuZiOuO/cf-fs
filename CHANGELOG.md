@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/YuZiOuO/cf-fs-desktop/compare/v1.0.1...v1.1.0) (2026-12-28)
+
+
+### Features
+
+* **ui:** add online file preview, MIME file icons, and bump cf-fs to 3.3.0 ([ff9844f](https://github.com/YuZiOuO/cf-fs-desktop/commit/ff9844f5cf5a3af5c99d30c943e9b45697391bb0))
+
 ## [1.0.1](https://github.com/YuZiOuO/cf-fs-desktop/compare/v1.0.0...v1.0.1) (2026-12-28)
 
 
