@@ -162,13 +162,31 @@ func (a *App) transferGroupCard(group string, members []backend.Transfer, expand
 		statusGlyph, statusTip, statusColor = iconAlert, a.t("Error"), s.Palette.Danger
 	}
 	name, _, _ := strings.Cut(members[0].Name, "/")
+	dirGlyph := iconDownload
+	if members[0].Direction == "upload" {
+		dirGlyph = iconUpload
+	}
+	dirColor := s.Palette.Accent
+	if status == "queued" {
+		dirColor = s.Palette.TextMuted
+	}
 	native.Column().Style(s.Gap(6), s.Padding(8), s.Radius(6), s.Background(s.Palette.Background)).Children(func() {
 		native.Row().Style(s.Align(s.Center), s.Gap(5)).OnClick(func() { expanded.Toggle(group) }).Children(func() {
-			native.Icon(iconFolder).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Accent))
+			native.Icon(dirGlyph).Style(s.Width(14), s.Height(14), s.TextColor(dirColor))
+			native.Icon(iconFolder).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.TextMuted))
 			native.Text(name).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
 			native.Text(fmt.Sprintf("%d/%d · %d%%", done, total, pct)).Style(s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 			if statusGlyph != nil {
 				native.Icon(statusGlyph).Tooltip(statusTip).Style(s.Width(14), s.Height(14), s.TextColor(statusColor))
+			}
+			if failed > 0 && active+queued == 0 {
+				icon(iconRefresh, a.t("Retry"), func() {
+					for _, m := range members {
+						if m.Status == "error" {
+							a.tx.Resume(m.ID)
+						}
+					}
+				}).Style(s.Width(23), s.Height(22))
 			}
 			if active+queued+paused > 0 {
 				icon(iconX, a.t("Cancel"), func() {
@@ -235,6 +253,9 @@ func (a *App) transferCard(v backend.Transfer, displayName string) {
 			}
 			if canPause && v.Status == "paused" {
 				icon(iconPlay, a.t("Resume"), func() { a.tx.Resume(v.ID) }).Style(s.Width(23), s.Height(22))
+			}
+			if v.Status == "error" {
+				icon(iconRefresh, a.t("Retry"), func() { a.tx.Resume(v.ID) }).Style(s.Width(23), s.Height(22))
 			}
 			if v.Status == "active" || v.Status == "paused" || v.Status == "queued" {
 				icon(iconX, a.t("Cancel"), func() { a.tx.Cancel(v.ID) }).Style(s.Width(23), s.Height(22))

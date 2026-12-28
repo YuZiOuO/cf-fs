@@ -42,7 +42,10 @@ type transferTask struct {
 }
 
 func NewTransfers(onChange func(), onError func(error)) *Transfers {
-	q := &Transfers{onChange: onChange, onError: onError, maxActive: 2}
+	if onChange == nil {
+		onChange = func() {}
+	}
+	q := &Transfers{onChange: onChange, onError: onError, maxActive: 4}
 	q.semCond = sync.NewCond(&q.semMu)
 	return q
 }
@@ -78,9 +81,7 @@ func (q *Transfers) Enqueue(item Transfer, totalSize int64, run func(context.Con
 	}
 	q.items = append(q.items, t)
 	q.mu.Unlock()
-	if q.onChange != nil {
-		q.onChange()
-	}
+	q.onChange()
 	q.spawn(t, false)
 	return item.ID
 }
@@ -94,16 +95,14 @@ func (q *Transfers) Pause(id string) {
 		}
 	}
 	q.mu.Unlock()
-	if q.onChange != nil {
-		q.onChange()
-	}
+	q.onChange()
 }
 
 func (q *Transfers) Resume(id string) {
 	q.mu.RLock()
 	i := slices.IndexFunc(q.items, func(t *transferTask) bool { return t.ID == id })
 	var t *transferTask
-	if i >= 0 && q.items[i].Status == "paused" {
+	if i >= 0 && (q.items[i].Status == "paused" || q.items[i].Status == "error") {
 		t = q.items[i]
 	}
 	q.mu.RUnlock()
@@ -127,9 +126,7 @@ func (q *Transfers) Cancel(id string) {
 	if cleanup != nil {
 		cleanup()
 	}
-	if q.onChange != nil {
-		q.onChange()
-	}
+	q.onChange()
 }
 
 func (q *Transfers) Clear() {
@@ -148,9 +145,7 @@ func (q *Transfers) Clear() {
 		return !busy(t.Status)
 	})
 	q.mu.Unlock()
-	if q.onChange != nil {
-		q.onChange()
-	}
+	q.onChange()
 }
 
 func (q *Transfers) SetMax(n int) {
@@ -188,7 +183,7 @@ func (q *Transfers) spawn(t *transferTask, resume bool) {
 		}
 
 		q.mu.Lock()
-		if resume && t.Status != "paused" || !resume && t.Status == "cancelled" {
+		if resume && t.Status != "paused" && t.Status != "error" || !resume && t.Status == "cancelled" {
 			q.mu.Unlock()
 			return
 		}
@@ -201,9 +196,7 @@ func (q *Transfers) spawn(t *transferTask, resume bool) {
 		taskCtx := t.ctx
 		q.mu.Unlock()
 		defer close(done)
-		if q.onChange != nil {
-			q.onChange()
-		}
+		q.onChange()
 
 		var err error
 		if r, reqErr := t.run(taskCtx); reqErr != nil {
@@ -235,9 +228,7 @@ func (q *Transfers) spawn(t *transferTask, resume bool) {
 		} else if status == "complete" && t.onDone != nil {
 			t.onDone()
 		}
-		if q.onChange != nil {
-			q.onChange()
-		}
+		q.onChange()
 	}()
 }
 
@@ -286,11 +277,9 @@ func (q *Transfers) readSSE(t *transferTask, r *http.Response) error {
 			}
 		}
 		q.mu.Unlock()
-		if time.Since(lastNotify) > 100*time.Millisecond {
+		if now.Sub(lastNotify) > 100*time.Millisecond {
 			lastNotify = now
-			if q.onChange != nil {
-				q.onChange()
-			}
+			q.onChange()
 		}
 	}
 	return nil
