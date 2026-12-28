@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/YuZiOuO/cf-fs-desktop/compare/v1.0.0...v1.0.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **release:** apply -H=windowsgui via ldflags template ([7f13d4d](https://github.com/YuZiOuO/cf-fs-desktop/commit/7f13d4db74c4738bcbd6d00563c67013f271d6c3))
+
 ## [1.0.0](https://github.com/YuZiOuO/cf-fs-desktop/compare/v0.0.2-beta...v1.0.0) (2026-12-28)
 
 
