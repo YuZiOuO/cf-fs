@@ -4,7 +4,7 @@
   "workspaces": {
     "": {
       "dependencies": {
-        "cf-fs": "^3.3.0",
+        "cf-fs": "^3.4.0",
       },
     },
   },
@@ -95,7 +95,7 @@
 
     "camelcase": ["camelcase@8.0.0", "", {}, "sha512-8WB3Jcas3swSvjIeA2yvCJ+Miyz5l1ZmB6HFb9R1317dt9LCQoswg/BGrmAmkWVEszSrrg4RwmO46qIm2OEnSA=="],
 
-    "cf-fs": ["cf-fs@3.3.0", "", { "dependencies": { "@orpc/client": "1.17.4", "@orpc/openapi": "^1.17.3", "@orpc/server": "^1.17.3", "@orpc/zod": "^1.17.3", "cli-auth": "0.1.0-beta.0", "cloudflare": "^7.3.0", "commander": "^15.1.0", "hono": "^5.0.1", "ipull": "^4.0.3", "node-forge": "^1.4.4", "tus-js-client": "4.3.1", "unix-permissions": "^6.0.2", "zod": "^4.6.7" }, "bin": { "cf-fs": "scripts/main.ts" } }, "sha512-s/pgPxlO5ea2WYq7MNPC/9pybye6vg/RoEc4AmwSpKhWvYY9pyvKr9eD1PVtGWYfJD9xq6QelNtm7mCegC+a5Q=="],
+    "cf-fs": ["cf-fs@3.4.0", "", { "dependencies": { "@orpc/client": "1.17.4", "@orpc/openapi": "^1.17.3", "@orpc/server": "^1.17.3", "@orpc/zod": "^1.17.3", "cli-auth": "0.1.0-beta.0", "cloudflare": "^7.3.0", "commander": "^15.1.0", "hono": "^5.0.1", "ipull": "^4.0.3", "node-forge": "^1.4.4", "tus-js-client": "4.3.1", "unix-permissions": "^6.0.2", "zod": "^4.6.7" }, "bin": { "cf-fs": "scripts/main.ts" } }, "sha512-ojELK85KwV6+wilCOw0iTRdXNOgcM6JqcELq7NHi5nbG/63eOr7QCP9hHp75TlXXO1ScrGL5y07lItP0LOuPmA=="],
 
     "chalk": ["chalk@5.6.2", "", {}, "sha512-7NzBL0rN6fMUW+f7A6Io4h40qQlG+xGmtMxfbnH/K7TAtt8JQWVQK+6g0UXKMeVJoyV5EkkNsErQ8pVD3bLHbA=="],
 
