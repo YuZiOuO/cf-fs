@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src=".github/assets/icon.png" width="72" alt="cf-fs-desktop">
+
 # cf-fs-desktop
 
 [cf-fs](https://github.com/YuZiOuO/cf-fs) 的原生桌面客户端，基于 Go 与 [mygo](https://github.com/egoist/mygo) 构建。

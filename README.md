@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src=".github/assets/icon.png" width="72" alt="cf-fs-desktop">
+
 # cf-fs-desktop
 
 Native desktop client for [cf-fs](https://github.com/YuZiOuO/cf-fs), built with Go and [mygo](https://github.com/egoist/mygo).
