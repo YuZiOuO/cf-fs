@@ -111,6 +111,9 @@ export const instances = {
           placement:
             workerConfig.placement as ScriptUpdateParams.Metadata["placement"],
           main_module: "index.js",
+          annotations: {
+            "workers/message": `Deployed via cf-fs v${pkg.version}`,
+          },
           tags: [
             marker,
             `${tagPrefix}${tag}`,
