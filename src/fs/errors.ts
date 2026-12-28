@@ -1,6 +1,6 @@
 export class FsError extends Error {
   constructor(message: string) {
-    super(message);
+    super(`${new.target.name}: ${message}`);
     this.name = new.target.name;
   }
 }
@@ -36,7 +36,8 @@ const classes = [
 export function rethrow(err: unknown): never {
   if (Error.isError(err)) {
     for (const cls of classes) {
-      if (err.name === cls.name) throw new cls(err.message);
+      if (err.name === cls.name)
+        throw Object.assign(new cls(""), { message: err.message });
     }
   }
   throw err;
