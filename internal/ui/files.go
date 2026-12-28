@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -293,8 +294,17 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 		}
 		return []backend.File{item}
 	}
+	previewable := func(p string) bool {
+		ct := mime.TypeByExtension(path.Ext(p))
+		return strings.HasPrefix(ct, "image/") || strings.HasPrefix(ct, "text/") ||
+			strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/") ||
+			ct == "application/pdf" || strings.HasPrefix(ct, "application/json")
+	}
 	native.Row().ContextMenu(func(m *native.Menu) {
 		targets := rowTargets()
+		if len(targets) == 1 && !targets[0].Dir && previewable(targets[0].Path) {
+			m.Item(a.t("Preview")).OnClick(func() { a.preview(targets[0]) })
+		}
 		m.Item(a.t("Download")).OnClick(func() { a.download(targets...) })
 		m.Item(a.t("Share")).OnClick(func() { a.show("share", targets...) })
 		m.Separator()
@@ -337,6 +347,8 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 					a.entries.Set(nil)
 					a.selectedFiles.Clear()
 					a.loadSelected()
+				} else if previewable(item.Path) {
+					a.preview(item)
 				} else {
 					a.download(item)
 				}
@@ -349,8 +361,28 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 			}
 		}).Children(func() {
 			glyph, color := iconFile, s.Palette.TextMuted
-			if f.Peek().Dir {
+			if item := f.Peek(); item.Dir {
 				glyph, color = iconFolder, s.Palette.Accent
+			} else if ct := mime.TypeByExtension(path.Ext(item.Path)); strings.HasPrefix(ct, "image/") {
+				glyph = iconImage
+			} else if strings.HasPrefix(ct, "video/") {
+				glyph = iconVideo
+			} else if strings.HasPrefix(ct, "audio/") {
+				glyph = iconAudio
+			} else if strings.Contains(ct, "epub") {
+				glyph, color = iconBook, s.Palette.Warning
+			} else if strings.Contains(ct, "zip") || strings.Contains(ct, "tar") || strings.Contains(ct, "compressed") || strings.Contains(ct, "archive") {
+				glyph = iconArchive
+			} else if strings.Contains(ct, "spreadsheet") || strings.Contains(ct, "excel") || strings.HasPrefix(ct, "text/csv") {
+				glyph, color = iconSheet, s.Palette.Success
+			} else if strings.Contains(ct, "presentation") || strings.Contains(ct, "powerpoint") {
+				glyph, color = iconSlides, s.Palette.Warning
+			} else if strings.Contains(ct, "wordprocessingml") || strings.Contains(ct, "msword") {
+				glyph, color = iconWord, s.Palette.Accent
+			} else if ct == "application/pdf" {
+				glyph, color = iconPDF, s.Palette.Danger
+			} else if strings.Contains(ct, "json") || strings.Contains(ct, "javascript") || strings.Contains(ct, "xml") || strings.HasPrefix(ct, "text/html") || strings.HasPrefix(ct, "text/css") {
+				glyph = iconCode
 			}
 			native.Icon(glyph).Style(s.Width(16), s.Height(16), s.TextColor(color))
 			native.Text(func() string { return path.Base(f.Get().Path) }).Style(s.FontSize(12), s.TextColor(s.Palette.Text), s.MaxLines(1), s.MinWidth(0))
@@ -481,6 +513,46 @@ func (a *App) inputPopover(anchor native.Element, open *native.Signal[bool], key
 			})
 		})
 	}, place)
+}
+
+func (a *App) preview(item backend.File) {
+	inst, ok := a.instance()
+	if !ok {
+		return
+	}
+	go func() {
+		previewURL, err := a.client.CreateShare(inst, []backend.File{item}, 3600, true)
+		a.winCtx.Post(func() {
+			if err != nil {
+				a.handleRemoteError(err)
+				return
+			}
+			wvSig := native.NewSignal[*mygo.WebView](nil)
+			win := mygo.NewWindow(mygo.WindowOptions{
+				Title: path.Base(item.Path), Width: 900, Height: 640, MinWidth: 520, MinHeight: 400,
+				TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: 38,
+				Content: native.View(func() {
+					native.Current().SetTheme(theme(a.dark))
+					bar := native.Current().TitleBar()
+					native.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(liveColors.base)).Children(func() {
+						native.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
+							b := bar.Get()
+							return s.Of(s.Height(max(float32(38), b.Height)), s.Padding(0, max(float32(12), b.Right+8), 0, max(float32(12), b.Left+8)))
+						}), s.Align(s.Center), s.Gap(8), s.Background(s.Palette.Background), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+							native.Text(path.Base(item.Path)).Style(s.Grow(1), s.MinWidth(0), s.MaxLines(1), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
+							icon(iconDownload, a.t("Download"), func() { a.download(item) }).Style(s.Width(26), s.Height(26))
+						})
+						native.Show(func() bool { return wvSig.Get() != nil }, func() {
+							native.WebView(wvSig.Get()).Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0))
+						})
+					})
+				}),
+			})
+			if wv, err := win.NewWebView(mygo.WebViewOptions{URL: previewURL}); err == nil {
+				wvSig.Set(wv)
+			}
+		})
+	}()
 }
 
 func (a *App) upload(paths ...string) {

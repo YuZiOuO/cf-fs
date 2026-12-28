@@ -108,7 +108,7 @@ func (b *Client) Download(c context.Context, tag, remotePath, localPath string) 
 	})
 }
 
-func (b *Client) CreateShare(inst Instance, files []File, ttl int) (string, error) {
+func (b *Client) CreateShare(inst Instance, files []File, ttl int, unlisted ...bool) (string, error) {
 	if len(files) == 0 {
 		return "", errors.New("no files to share")
 	}
@@ -116,10 +116,11 @@ func (b *Client) CreateShare(inst Instance, files []File, ttl int) (string, erro
 	for i, f := range files {
 		paths[i] = f.Path
 	}
+	isUnlisted := len(unlisted) > 0 && unlisted[0]
 	c, cancel := ctx()
 	defer cancel()
 	r, err := b.rpcClient.ShellShareCreateWithResponse(c, rpc.ShellShareCreateJSONRequestBody{
-		Tag: inst.Tag, Paths: paths, Ttl: &ttl,
+		Tag: inst.Tag, Paths: paths, Ttl: &ttl, Unlisted: &isUnlisted,
 	})
 	if err := b.check(r, err); err != nil {
 		return "", err
@@ -142,7 +143,7 @@ func (b *Client) CreateShare(inst Instance, files []File, ttl int) (string, erro
 		u.Path = path.Join(basePath, files[0].Path)
 		if files[0].Dir {
 			u.Path += "/"
-		} else {
+		} else if !isUnlisted {
 			q.Set("download", "")
 		}
 	} else {

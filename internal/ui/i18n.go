@@ -103,6 +103,7 @@ var zhMessages = map[string]string{
 	"Select all":         "全选",
 	"Select %s":          "选择 %s",
 	"Download":           "下载",
+	"Preview":            "预览",
 	"Share":              "分享",
 	"Rename":             "重命名",
 	"Copy":               "复制",
