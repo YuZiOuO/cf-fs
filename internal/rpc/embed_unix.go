@@ -2,14 +2,6 @@
 
 package rpc
 
-import (
-	_ "embed"
-	"os/exec"
-)
-
-//go:embed bin/cf-fs-rpc.zst
-var embeddedRPC []byte
-
-const embeddedName = "cf-fs-rpc"
+import "os/exec"
 
 func hideWindow(_ *exec.Cmd) {}

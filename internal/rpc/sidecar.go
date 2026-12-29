@@ -2,8 +2,10 @@ package rpc
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,9 +18,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/klauspost/compress/zstd"
 )
+
+//go:embed bin/cf-fs-rpc.js
+var embeddedRPC []byte
 
 type Sidecar struct {
 	Version string
@@ -50,32 +53,24 @@ func (loggingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func Start() (*Sidecar, error) {
+	bunPath := findBun()
+	if bunPath == "" {
+		return nil, ErrBunNotFound
+	}
 	if len(embeddedRPC) == 0 {
-		return nil, errors.New("embedded cf-fs sidecar binary is empty")
+		return nil, errors.New("embedded cf-fs sidecar bundle is empty")
 	}
 	sum := sha256.Sum256(embeddedRPC)
 	tag := fmt.Sprintf("%x", sum[:8])
-	cacheDir, err := os.UserCacheDir()
-	if err != nil {
-		cacheDir = os.TempDir()
-	}
-	dir := filepath.Join(cacheDir, "cf-fs-desktop", "sidecar", tag)
-	target := filepath.Join(dir, embeddedName)
+	cache, _ := os.UserCacheDir()
+	dir := filepath.Join(cmp.Or(cache, os.TempDir()), "cf-fs-desktop", "sidecar", tag)
+	target := filepath.Join(dir, "cf-fs-rpc.js")
 	if info, err := os.Stat(target); err != nil || info.Size() == 0 {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
-		dec, err := zstd.NewReader(nil)
-		if err != nil {
-			return nil, err
-		}
-		raw, err := dec.DecodeAll(embeddedRPC, nil)
-		dec.Close()
-		if err != nil {
-			return nil, err
-		}
 		tmp := target + ".tmp"
-		if err := os.WriteFile(tmp, raw, 0o755); err != nil {
+		if err := os.WriteFile(tmp, embeddedRPC, 0o644); err != nil {
 			return nil, err
 		}
 		if err := os.Rename(tmp, target); err != nil {
@@ -85,7 +80,7 @@ func Start() (*Sidecar, error) {
 			}
 		}
 	}
-	cmd := exec.Command(target, "rpc")
+	cmd := exec.Command(bunPath, target, "rpc")
 	hideWindow(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

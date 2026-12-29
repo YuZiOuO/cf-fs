@@ -17,8 +17,7 @@ jobs:
             run: test -z "$(gofmt -l .)"
           - name: Prepare RPC client
             run: |
-              bun install --frozen-lockfile --ignore-scripts
-              mkdir -p internal/rpc/bin && touch internal/rpc/bin/cf-fs-rpc.zst internal/rpc/bin/cf-fs-rpc.exe.zst
+              bun install --frozen-lockfile
               bun run gen
       - parallel:
           - name: Test
