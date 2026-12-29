@@ -48,10 +48,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.VERSION }}
-      - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
+      - parallel:
+          - uses: oven-sh/setup-bun@v2
+          - uses: actions/setup-go@v5
+            with:
+              go-version-file: go.mod
       - name: Install JS dependencies
         run: bun install --frozen-lockfile --ignore-scripts
       - parallel:
