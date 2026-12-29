@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,7 +53,7 @@ func Start() (*Sidecar, error) {
 		return nil, errors.New("embedded cf-fs sidecar binary is empty")
 	}
 	sum := sha256.Sum256(embeddedRPC)
-	tag := hex.EncodeToString(sum[:8])
+	tag := fmt.Sprintf("%x", sum[:8])
 	cacheDir, err := os.UserCacheDir()
 	if err != nil {
 		cacheDir = os.TempDir()
@@ -102,39 +101,37 @@ func Start() (*Sidecar, error) {
 		return nil, err
 	}
 	m := &Sidecar{cmd: cmd, stdin: stdin, done: make(chan error, 1)}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = m.Close()
+		}
+	}()
 	go func() { m.done <- cmd.Wait() }()
 	type handshake struct {
 		URL     string `json:"url"`
 		Token   string `json:"token"`
 		Version string `json:"version"`
+		err     error
 	}
-	resCh := make(chan struct {
-		hello handshake
-		err   error
-	}, 1)
+	resCh := make(chan handshake, 1)
 	go func() {
 		var h handshake
-		err := json.NewDecoder(stdout).Decode(&h)
-		resCh <- struct {
-			hello handshake
-			err   error
-		}{h, err}
+		h.err = json.NewDecoder(stdout).Decode(&h)
+		resCh <- h
 	}()
 	var baseURL, token string
 	select {
 	case res := <-resCh:
 		if res.err != nil {
-			_ = m.Close()
 			return nil, fmt.Errorf("sidecar handshake: %w", res.err)
 		}
-		if res.hello.URL == "" || res.hello.Token == "" {
-			_ = m.Close()
+		if res.URL == "" || res.Token == "" {
 			return nil, errors.New("sidecar handshake missing URL or token")
 		}
-		baseURL, token, m.Version = strings.TrimRight(res.hello.URL, "/"), res.hello.Token, res.hello.Version
+		baseURL, token, m.Version = strings.TrimRight(res.URL, "/"), res.Token, res.Version
 		log.Printf("[sidecar] ready %s", baseURL)
 	case <-time.After(15 * time.Second):
-		_ = m.Close()
 		return nil, errors.New("sidecar handshake timed out")
 	}
 	m.Client, err = NewClientWithResponses(baseURL, WithHTTPClient(&http.Client{Transport: loggingTransport{}}), WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
@@ -142,9 +139,9 @@ func Start() (*Sidecar, error) {
 		return nil
 	}))
 	if err != nil {
-		_ = m.Close()
 		return nil, err
 	}
+	ok = true
 	return m, nil
 }
 

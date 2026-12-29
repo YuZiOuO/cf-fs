@@ -9,101 +9,87 @@ import (
 	"github.com/egoist/mygo"
 )
 
-func (a *App) bootstrap() {
-	if a.connection.Peek() == "Connected" {
-		return
-	}
-	session := a.session
-	go func() {
-		authenticated, account, err := a.client.AuthStatus()
-		var instances []backend.Instance
-		if err == nil && authenticated && account.ID != "" {
-			instances, err = a.client.ListInstances()
+func (a *App) applyAuth(session int64, connected bool, account backend.Account, instances []backend.Instance, err error) {
+	a.winCtx.Post(func() {
+		if a.session.Peek() != session {
+			return
 		}
 		if errors.Is(err, backend.ErrUnauthorized) {
-			authenticated, account = false, backend.Account{}
+			a.handleRemoteError(err)
+			return
 		}
-		a.winCtx.Post(func() {
-			if a.session != session {
-				return
-			}
-			a.account = account
-			if authenticated {
-				a.connection.Set("Connected")
-			} else {
-				a.connection.Set("Sign in")
-			}
-			if len(instances) > 0 {
-				a.setInstances(instances)
-			}
-			if err != nil {
-				a.handleRemoteError(err)
-			}
-			if authenticated {
-				if account.ID == "" {
-					a.loadAccounts(true)
-				} else {
-					a.loadSelected()
-				}
-			}
-		})
+		status := authSignedOut
+		if connected {
+			status = authConnected
+		}
+		a.auth.Set(authState{status: status, account: account})
+		if len(instances) > 0 {
+			a.setInstances(instances)
+		}
+		if err != nil {
+			a.handleRemoteError(err)
+		}
+		if !connected {
+			return
+		}
+		if account.ID == "" {
+			a.loadAccounts(true)
+		}
+	})
+}
+
+func (a *App) restoreAuth() {
+	if a.auth.Peek().status == authConnected {
+		return
+	}
+	session := a.session.Peek()
+	go func() {
+		connected, account, err := a.client.AuthStatus()
+		var instances []backend.Instance
+		if err == nil && connected && account.ID != "" {
+			instances, err = a.client.ListInstances()
+		}
+		a.applyAuth(session, connected, account, instances, err)
 	}()
 }
 
 func (a *App) signIn() {
-	a.connection.Set("Connecting")
-	session := a.session
+	a.auth.Set(authState{status: authConnecting})
+	session := a.session.Peek()
 	go func() {
-		complete := func(account backend.Account, instances []backend.Instance, err error) {
+		fail := func(err error) {
 			a.winCtx.Post(func() {
-				if a.session != session {
-					return
-				}
-				if errors.Is(err, backend.ErrUnauthorized) {
+				if a.session.Peek() == session {
+					a.auth.Set(authState{status: authSignedOut})
 					a.handleRemoteError(err)
-					return
-				}
-				a.account = account
-				a.connection.Set("Connected")
-				if len(instances) > 0 {
-					a.setInstances(instances)
-				}
-				if err != nil {
-					a.handleRemoteError(err)
-				}
-				if account.ID == "" {
-					a.loadAccounts(true)
-				} else {
-					a.loadSelected()
 				}
 			})
+		}
+		fetch := func() (connected bool, account backend.Account, instances []backend.Instance, err error) {
+			connected, account, err = a.client.AuthStatus()
+			if err == nil && connected && account.ID != "" {
+				instances, err = a.client.ListInstances()
+			}
+			return
 		}
 		url, err := a.client.Login()
-		if err == nil && url == "" {
-			connected, account, statusErr := a.client.AuthStatus()
-			var instances []backend.Instance
-			if statusErr == nil && connected && account.ID != "" {
-				instances, statusErr = a.client.ListInstances()
-			}
-			if statusErr == nil && connected {
-				complete(account, instances, statusErr)
-				return
-			}
-			err = statusErr
-			if err == nil {
-				err = errors.New(a.t("sign in is not complete"))
-			}
-		} else if err == nil {
-			err = mygo.Shell.OpenExternal(url)
-		}
 		if err != nil {
-			a.winCtx.Post(func() {
-				if a.session != session {
-					return
-				}
-				a.connection.Set("Sign in")
-				a.handleRemoteError(err)
-			})
+			fail(err)
+			return
+		}
+		if url == "" {
+			connected, account, instances, err := fetch()
+			if err != nil {
+				fail(err)
+			} else if !connected {
+				fail(errors.New(a.t("sign in is not complete")))
+			} else {
+				a.applyAuth(session, connected, account, instances, nil)
+			}
+			return
+		}
+		if err := mygo.Shell.OpenExternal(url); err != nil {
+			fail(err)
 			return
 		}
 		deadline := time.After(5 * time.Minute)
@@ -112,47 +98,28 @@ func (a *App) signIn() {
 		for {
 			select {
 			case <-deadline:
-				a.winCtx.Post(func() {
-					if a.session != session {
-						return
-					}
-					a.connection.Set("Sign in")
-					a.showError(a.t("Sign in timed out"))
-				})
+				fail(errors.New(a.t("Sign in timed out")))
 				return
 			case <-ticker.C:
-				connected, account, err := a.client.AuthStatus()
-				if errors.Is(err, backend.ErrUnauthorized) {
-					a.winCtx.Post(func() {
-						if a.session == session {
-							a.handleRemoteError(err)
-						}
-					})
+				connected, account, instances, err := fetch()
+				if connected || errors.Is(err, backend.ErrUnauthorized) {
+					a.applyAuth(session, connected, account, instances, err)
 					return
 				}
-				if err != nil || !connected {
-					continue
-				}
-				var instances []backend.Instance
-				if account.ID != "" {
-					instances, err = a.client.ListInstances()
-				}
-				complete(account, instances, err)
-				return
 			}
 		}
 	}()
 }
 
 func (a *App) loadAccounts(autoSelect bool) {
-	session := a.session
+	session := a.session.Peek()
 	var accounts []backend.Account
-	a.run("accounts", func() error {
+	a.runTask("accounts", func() error {
 		var err error
 		accounts, err = a.client.ListAccounts()
 		return err
 	}, func() {
-		if a.session != session {
+		if a.session.Peek() != session {
 			return
 		}
 		if len(accounts) == 0 {
@@ -163,16 +130,15 @@ func (a *App) loadAccounts(autoSelect bool) {
 			a.selectAccount(accounts[0])
 			return
 		}
-		a.accounts = accounts
-		a.show("accounts")
+		a.setModal(&modalState{kind: modalAccounts, accounts: accounts})
 	})
 }
 
 func (a *App) selectAccount(account backend.Account) {
-	a.session++
-	session := a.session
+	session := a.session.Peek() + 1
+	a.session.Set(session)
 	var instances []backend.Instance
-	a.run("select:"+account.ID, func() error {
+	a.runTask("select:"+account.ID, func() error {
 		if err := a.client.SelectAccount(account); err != nil {
 			return err
 		}
@@ -180,52 +146,35 @@ func (a *App) selectAccount(account backend.Account) {
 		instances, err = a.client.ListInstances()
 		return err
 	}, func() {
-		if a.session != session {
+		if a.session.Peek() != session {
 			return
 		}
-		a.account = account
-		a.connection.Set("Connected")
+		a.auth.Set(authState{status: authConnected, account: account})
 		a.instances.Set(nil)
-		a.selectedInstance.Set("")
-		a.path.Set("/")
-		a.entries.Set(nil)
-		a.selectedFiles.Clear()
+		a.switchInstance("")
 		a.setInstances(instances)
-		a.show("")
-		a.loadSelected()
+		a.setModal(nil)
 	})
 }
 
 func (a *App) signOut(onClose func()) {
-	a.session++
-	a.run("signout", func() error {
-		return a.client.Logout()
-	}, func() {
-		if onClose != nil {
-			onClose()
-		}
-		a.account = backend.Account{}
-		a.connection.Set("Sign in")
+	a.session.Update(func(n int64) int64 { return n + 1 })
+	a.runTask("signout", a.client.Logout, func() {
+		onClose()
+		a.auth.Set(authState{status: authSignedOut})
 		a.instances.Set(nil)
-		a.selectedInstance.Set("")
-		a.path.Set("/")
-		a.entries.Set(nil)
-		a.selectedFiles.Clear()
+		a.switchInstance("")
 	})
 }
 
 func (a *App) handleRemoteError(err error) {
 	if errors.Is(err, backend.ErrUnauthorized) {
-		a.session++
+		a.session.Update(func(n int64) int64 { return n + 1 })
 		a.busy.Clear()
-		a.account = backend.Account{}
-		a.connection.Set("Sign in")
+		a.auth.Set(authState{status: authSignedOut})
 		a.instances.Set(nil)
-		a.selectedInstance.Set("")
-		a.path.Set("/")
-		a.entries.Set(nil)
-		a.selectedFiles.Clear()
-		a.show("")
+		a.switchInstance("")
+		a.setModal(nil)
 		a.showError(a.t("Session expired. Sign in again."))
 		return
 	}

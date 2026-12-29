@@ -1,24 +1,30 @@
 on:
   push:
-    branches: [main]
   pull_request:
 
 jobs:
   ci:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - shell: bash
-        run: test -z "$(gofmt -l .)"
-      - run: bun install
-      - run: bun run gen
-      - run: go vet ./...
-      - run: go test ./...
-      - run: go build .
+      - parallel:
+          - name: Check formatting
+            run: test -z "$(gofmt -l .)"
+          - name: Prepare RPC client
+            run: |
+              bun install --frozen-lockfile --ignore-scripts
+              mkdir -p internal/rpc/bin && touch internal/rpc/bin/cf-fs-rpc.gz internal/rpc/bin/cf-fs-rpc.exe.gz
+              bun run gen
+      - parallel:
+          - name: Test
+            run: go test ./...
+          - name: Build Linux
+            run: go vet ./... && go build -o /dev/null .
+          - name: Build Windows
+            run: GOOS=windows GOARCH=amd64 go vet ./... && GOOS=windows GOARCH=amd64 go build -o /dev/null .
+          - name: Build macOS
+            run: GOOS=darwin GOARCH=arm64 go vet ./... && GOOS=darwin GOARCH=arm64 go build -o /dev/null .

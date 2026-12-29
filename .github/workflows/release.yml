@@ -25,31 +25,44 @@ jobs:
   release:
     needs: semantic-release
     if: ${{ needs.semantic-release.outputs.published == 'true' }}
+    runs-on: ubuntu-latest
     strategy:
       matrix:
         include:
-          - os: ubuntu-latest
+          - goos: linux
+            goarch: amd64
+            bun_target: bun-linux-x64
             artifact: cf-fs-desktop-linux-amd64
-          - os: windows-latest
+          - goos: windows
+            goarch: amd64
+            bun_target: bun-windows-x64
             artifact: cf-fs-desktop-windows-amd64.exe
-          - os: macos-latest
+            extra_ldflags: -H=windowsgui
+          - goos: darwin
+            goarch: arm64
+            bun_target: bun-darwin-arm64
             artifact: cf-fs-desktop-darwin-arm64
-    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.semantic-release.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.semantic-release.outputs.tag }}
-          fetch-depth: 0
+          ref: ${{ env.VERSION }}
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: bun install
-      - run: bun run gen
-      - uses: goreleaser/goreleaser-action@v6
+      - name: Install JS dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+      - parallel:
+          - name: Generate RPC client
+            run: bun run gen
+          - name: Build sidecar
+            run: bun scripts/build-sidecar.ts ${{ matrix.bun_target }}
+      - name: Build desktop binary
+        run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} go build -ldflags "-s -w -X main.version=${VERSION#v} ${{ matrix.extra_ldflags }}" -o ${{ matrix.artifact }} .
+      - name: Upload release asset
+        uses: softprops/action-gh-release@v2
         with:
-          args: build --single-target --clean --output ${{ matrix.artifact }}
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.semantic-release.outputs.tag }}
+          tag_name: ${{ env.VERSION }}
           files: ${{ matrix.artifact }}

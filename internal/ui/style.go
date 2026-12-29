@@ -7,37 +7,38 @@ import (
 	native "github.com/egoist/mygo/ui"
 )
 
-type palette struct{ wash, base, raised, hover, chosen, border, strong, text, muted, subtle, accent, danger, success, warning s.Color }
-
 var (
-	lightPalette = palette{s.Hex("#F5F4F0"), s.Hex("#FFFFFF"), s.Hex("#FFFFFF"), s.Hex("#ECEAE4"), s.Hex("#E8E6DF"), s.Hex("#E6E4DE"), s.Hex("#D2CFC7"), s.Hex("#1C1B18"), s.Hex("#6F6D66"), s.Hex("#9E9B93"), s.Hex("#2F6FED"), s.Hex("#D9383A"), s.Hex("#1F9D55"), s.Hex("#D97706")}
-	darkPalette  = palette{s.Hex("#161615"), s.Hex("#1C1C1A"), s.Hex("#232320"), s.Hex("#2A2A27"), s.Hex("#30302C"), s.Hex("#2C2C29"), s.Hex("#3E3E39"), s.Hex("#EDECE8"), s.Hex("#9A9890"), s.Hex("#6E6C65"), s.Hex("#4C8DFF"), s.Hex("#EF5350"), s.Hex("#34D399"), s.Hex("#FBBF24")}
-	liveColors   = palette{
-		wash: s.LightDark(lightPalette.wash, darkPalette.wash), base: s.LightDark(lightPalette.base, darkPalette.base),
-		raised: s.Palette.Surface, hover: s.Palette.SurfaceHover,
-		chosen: s.LightDark(lightPalette.chosen, darkPalette.chosen), border: s.Palette.Border,
-		strong: s.Palette.BorderStrong, text: s.Palette.Text, muted: s.Palette.TextMuted,
-		subtle: s.LightDark(lightPalette.subtle, darkPalette.subtle), accent: s.Palette.Accent,
-		danger: s.Palette.Danger, success: s.Palette.Success, warning: s.Palette.Warning,
-	}
+	colorBase         = s.LightDark(s.Hex("#FFFFFF"), s.Hex("#1C1C1A"))
+	colorChosen       = s.LightDark(s.Hex("#E8E6DF"), s.Hex("#30302C"))
+	colorSubtle       = s.LightDark(s.Hex("#9E9B93"), s.Hex("#6E6C65"))
+	popoverPanelStyle = s.Of(s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.12)}))
+	sectionLabelStyle = s.Of(s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+	colorTransition   = s.Of(native.Animate(&native.Transition{Colors: true, Animation: native.Animation{Duration: 180 * time.Millisecond, Ease: native.EaseOut}}))
+	rowIconStyle      = s.Of(s.Size(14))
 )
 
 func theme(dark bool) *native.Theme {
-	p, v := lightPalette, native.LightTheme()
+	v := native.LightTheme()
 	if dark {
-		p, v = darkPalette, native.DarkTheme()
+		v = native.DarkTheme()
 	}
-	v.Background = p.wash
-	v.Surface = p.raised
-	v.SurfaceHover = p.hover
-	v.Border = p.border
-	v.BorderStrong = p.strong
-	v.Text = p.text
-	v.TextMuted = p.muted
-	v.Accent = p.accent
-	v.Danger = p.danger
-	v.Success = p.success
-	v.Warning = p.warning
+	color := func(light, night string) s.Color {
+		if dark {
+			return s.Hex(night)
+		}
+		return s.Hex(light)
+	}
+	v.Background = color("#F5F4F0", "#161615")
+	v.Surface = color("#FFFFFF", "#232320")
+	v.SurfaceHover = color("#ECEAE4", "#2A2A27")
+	v.Border = color("#E6E4DE", "#2C2C29")
+	v.BorderStrong = color("#D2CFC7", "#3E3E39")
+	v.Text = color("#1C1B18", "#EDECE8")
+	v.TextMuted = color("#6F6D66", "#9A9890")
+	v.Accent = color("#2F6FED", "#4C8DFF")
+	v.Danger = color("#D9383A", "#EF5350")
+	v.Success = color("#1F9D55", "#34D399")
+	v.Warning = color("#D97706", "#FBBF24")
 	v.Radius = 6
 	v.FontSize = 13
 	v.Spacing = 4
@@ -93,10 +94,8 @@ var (
 	iconArrowUpCircle = svgIcon(`<circle cx="12" cy="12" r="9"/><path d="m16 12-4-4-4 4M12 16V8"/>`)
 )
 
-func icon(svg *native.SVG, tip string, fn func()) native.Element {
-	return native.ButtonBase().Label(tip).Tooltip(tip).Style(s.Width(27), s.Height(26), s.Padding(0), s.Radius(6), s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Scale(0.95)), native.Animate(&native.Transition{Colors: true, Pose: true, Animation: native.Animation{Duration: 110 * time.Millisecond, Ease: native.EaseOut}})).OnClick(fn).Children(func() {
-		native.Icon(svg).Style(s.Width(16), s.Height(16))
-	})
+func iconButton(svg *native.SVG, tip string, fn func()) native.Element {
+	return native.ButtonBase().Label(tip).Tooltip(tip).Style(s.Size(27, 26), s.Padding(0), s.Radius(6), s.TextColor(s.Palette.TextMuted), s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Scale(0.95)), native.Animate(&native.Transition{Colors: true, Pose: true, Animation: native.Animation{Duration: 110 * time.Millisecond, Ease: native.EaseOut}})).OnClick(fn).Children(func() { native.Icon(svg).Style(s.Size(16)) })
 }
 
 func popoverMotion(y float32) s.Attr {

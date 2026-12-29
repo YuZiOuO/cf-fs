@@ -1,5 +1,0 @@
-version: 2
-
-builds:
-  - ldflags:
-      - -s -w -X main.version={{.Version}}{{if eq .Os "windows"}} -H=windowsgui{{end}}
