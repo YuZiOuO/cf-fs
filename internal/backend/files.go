@@ -3,20 +3,31 @@ package backend
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/url"
 	"path"
 	"strings"
 	"time"
 
 	"cf-fs-desktop/internal/rpc"
+
+	"github.com/samber/lo"
 )
 
-func (b *Client) ListDir(tag, dir string) ([]File, error) {
-	c, cancel := ctx()
-	defer cancel()
-	r, err := b.rpcClient.ShellLsWithResponse(c, rpc.ShellLsJSONRequestBody{Tag: tag, Path: dir})
-	if err := b.check(r, err); err != nil {
+type File struct {
+	InstanceID, Path string
+	Dir              bool
+	Size             int64
+	Modified         time.Time
+}
+
+type Share struct {
+	Paths []string
+	Exp   time.Time
+}
+
+func (b *Client) ListDir(ctx context.Context, tag, dir string) ([]File, error) {
+	r, err := check(b.rpcClient.ShellLsWithResponse(ctx, rpc.ShellLsJSONRequestBody{Tag: tag, Path: dir}))
+	if err != nil {
 		return nil, err
 	}
 	if r.JSON200 == nil {
@@ -39,10 +50,8 @@ func (b *Client) CreateDir(tag, dir, name string) error {
 	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
 		return errors.New("enter a folder name")
 	}
-	c, cancel := ctx()
-	defer cancel()
-	r, err := b.rpcClient.ShellMkdirWithResponse(c, rpc.ShellMkdirJSONRequestBody{Tag: tag, Path: path.Join(dir, name)})
-	return b.check(r, err)
+	_, err := check(b.rpcClient.ShellMkdirWithResponse(context.Background(), rpc.ShellMkdirJSONRequestBody{Tag: tag, Path: path.Join(dir, name)}))
+	return err
 }
 
 func (b *Client) Rename(tag, filePath, name string) error {
@@ -50,19 +59,14 @@ func (b *Client) Rename(tag, filePath, name string) error {
 	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
 		return errors.New("enter a file name")
 	}
-	c, cancel := ctx()
-	defer cancel()
-	r, err := b.rpcClient.ShellMvWithResponse(c, rpc.ShellMvJSONRequestBody{Tag: tag, From: filePath, To: path.Join(path.Dir(filePath), name)})
-	return b.check(r, err)
+	_, err := check(b.rpcClient.ShellMvWithResponse(context.Background(), rpc.ShellMvJSONRequestBody{Tag: tag, From: filePath, To: path.Join(path.Dir(filePath), name)}))
+	return err
 }
 
 func (b *Client) Move(tag string, paths []string, dest string) error {
 	for _, p := range paths {
 		to := path.Join(dest, path.Base(p))
-		c, cancel := ctx()
-		r, err := b.rpcClient.ShellMvWithResponse(c, rpc.ShellMvJSONRequestBody{Tag: tag, From: p, To: to})
-		cancel()
-		if err := b.check(r, err); err != nil {
+		if _, err := check(b.rpcClient.ShellMvWithResponse(context.Background(), rpc.ShellMvJSONRequestBody{Tag: tag, From: p, To: to})); err != nil {
 			return err
 		}
 	}
@@ -70,13 +74,9 @@ func (b *Client) Move(tag string, paths []string, dest string) error {
 }
 
 func (b *Client) Copy(tag string, paths []string, dest string) error {
-	recursive := true
 	for _, p := range paths {
 		to := path.Join(dest, path.Base(p))
-		c, cancel := ctx()
-		r, err := b.rpcClient.ShellCpWithResponse(c, rpc.ShellCpJSONRequestBody{Tag: tag, From: p, To: to, Recursive: &recursive})
-		cancel()
-		if err := b.check(r, err); err != nil {
+		if _, err := check(b.rpcClient.ShellCpWithResponse(context.Background(), rpc.ShellCpJSONRequestBody{Tag: tag, From: p, To: to, Recursive: new(true)})); err != nil {
 			return err
 		}
 	}
@@ -85,44 +85,23 @@ func (b *Client) Copy(tag string, paths []string, dest string) error {
 
 func (b *Client) Delete(tag string, files []File) error {
 	for _, f := range files {
-		dir := f.Dir
-		c, cancel := ctx()
-		r, err := b.rpcClient.ShellRmWithResponse(c, rpc.ShellRmJSONRequestBody{Tag: tag, Path: f.Path, Recursive: &dir})
-		cancel()
-		if err := b.check(r, err); err != nil {
+		if _, err := check(b.rpcClient.ShellRmWithResponse(context.Background(), rpc.ShellRmJSONRequestBody{Tag: tag, Path: f.Path, Recursive: new(f.Dir)})); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (b *Client) Upload(c context.Context, tag, remotePath, localPath string) (*http.Response, error) {
-	return b.rpcClient.ShellUpload(c, rpc.ShellUploadJSONRequestBody{
-		Tag: tag, Path: remotePath, LocalPath: localPath,
-	})
-}
-
-func (b *Client) Download(c context.Context, tag, remotePath, localPath string) (*http.Response, error) {
-	return b.rpcClient.ShellDownload(c, rpc.ShellDownloadJSONRequestBody{
-		Tag: tag, Path: remotePath, LocalPath: localPath,
-	})
-}
-
 func (b *Client) CreateShare(inst Instance, files []File, ttl int, unlisted ...bool) (string, error) {
 	if len(files) == 0 {
 		return "", errors.New("no files to share")
 	}
-	paths := make([]string, len(files))
-	for i, f := range files {
-		paths[i] = f.Path
-	}
+	paths := lo.Map(files, func(f File, _ int) string { return f.Path })
 	isUnlisted := len(unlisted) > 0 && unlisted[0]
-	c, cancel := ctx()
-	defer cancel()
-	r, err := b.rpcClient.ShellShareCreateWithResponse(c, rpc.ShellShareCreateJSONRequestBody{
+	r, err := check(b.rpcClient.ShellShareCreateWithResponse(context.Background(), rpc.ShellShareCreateJSONRequestBody{
 		Tag: inst.Tag, Paths: paths, Ttl: &ttl, Unlisted: &isUnlisted,
-	})
-	if err := b.check(r, err); err != nil {
+	}))
+	if err != nil {
 		return "", err
 	}
 	if r.JSON200 == nil {
@@ -153,19 +132,18 @@ func (b *Client) CreateShare(inst Instance, files []File, ttl int, unlisted ...b
 	return u.String(), nil
 }
 
-func (b *Client) ListShares(tag string) ([]Share, error) {
-	c, cancel := ctx()
-	defer cancel()
-	r, err := b.rpcClient.ShellShareListWithResponse(c, rpc.ShellShareListJSONRequestBody{Tag: tag})
-	if err := b.check(r, err); err != nil {
+func (b *Client) ListShares(ctx context.Context, tag string) ([]Share, error) {
+	r, err := check(b.rpcClient.ShellShareListWithResponse(ctx, rpc.ShellShareListJSONRequestBody{Tag: tag}))
+	if err != nil {
 		return nil, err
 	}
 	if r.JSON200 == nil {
 		return nil, errors.New("empty shares response")
 	}
-	shares := make([]Share, 0, len(*r.JSON200))
-	for _, item := range *r.JSON200 {
-		shares = append(shares, Share{Paths: item.Paths, Exp: time.Unix(int64(item.Exp), 0)})
-	}
-	return shares, nil
+	return lo.Map(*r.JSON200, func(item struct {
+		Exp   float32  `json:"exp"`
+		Paths []string `json:"paths"`
+	}, _ int) Share {
+		return Share{Paths: item.Paths, Exp: time.Unix(int64(item.Exp), 0)}
+	}), nil
 }
