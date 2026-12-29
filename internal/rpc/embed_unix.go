@@ -7,7 +7,7 @@ import (
 	"os/exec"
 )
 
-//go:embed bin/cf-fs-rpc.gz
+//go:embed bin/cf-fs-rpc.zst
 var embeddedRPC []byte
 
 const embeddedName = "cf-fs-rpc"

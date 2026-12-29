@@ -18,7 +18,7 @@ jobs:
           - name: Prepare RPC client
             run: |
               bun install --frozen-lockfile --ignore-scripts
-              mkdir -p internal/rpc/bin && touch internal/rpc/bin/cf-fs-rpc.gz internal/rpc/bin/cf-fs-rpc.exe.gz
+              mkdir -p internal/rpc/bin && touch internal/rpc/bin/cf-fs-rpc.zst internal/rpc/bin/cf-fs-rpc.exe.zst
               bun run gen
       - parallel:
           - name: Test

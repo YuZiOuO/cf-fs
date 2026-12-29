@@ -2,7 +2,6 @@ package rpc
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 type Sidecar struct {
@@ -64,12 +65,12 @@ func Start() (*Sidecar, error) {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
-		gz, err := gzip.NewReader(bytes.NewReader(embeddedRPC))
+		dec, err := zstd.NewReader(nil)
 		if err != nil {
 			return nil, err
 		}
-		raw, err := io.ReadAll(gz)
-		_ = gz.Close()
+		raw, err := dec.DecodeAll(embeddedRPC, nil)
+		dec.Close()
 		if err != nil {
 			return nil, err
 		}
