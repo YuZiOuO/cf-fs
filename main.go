@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"log"
 
 	"cf-fs-desktop/internal/backend"
@@ -17,7 +16,7 @@ var version = "dev"
 func main() {
 	manager, err := rpc.Start()
 	if err != nil {
-		log.Fatal(fmt.Errorf("start cf-fs sidecar: %w", err))
+		log.Fatalf("start cf-fs sidecar: %v", err)
 	}
 	defer manager.Close()
 	client := backend.New(manager.Client)
