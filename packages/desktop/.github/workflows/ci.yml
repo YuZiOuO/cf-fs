@@ -1,0 +1,30 @@
+on:
+  push:
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - parallel:
+          - uses: oven-sh/setup-bun@v2
+          - uses: actions/setup-go@v5
+            with:
+              go-version-file: go.mod
+      - parallel:
+          - name: Check formatting
+            run: test -z "$(gofmt -l .)"
+          - name: Prepare RPC client
+            run: |
+              bun install --frozen-lockfile
+              bun run gen
+      - parallel:
+          - name: Test
+            run: go test ./...
+          - name: Build Linux
+            run: go vet ./... && go build -o /dev/null .
+          - name: Build Windows
+            run: GOOS=windows GOARCH=amd64 go vet ./... && GOOS=windows GOARCH=amd64 go build -o /dev/null .
+          - name: Build macOS
+            run: GOOS=darwin GOARCH=arm64 go vet ./... && GOOS=darwin GOARCH=arm64 go build -o /dev/null .

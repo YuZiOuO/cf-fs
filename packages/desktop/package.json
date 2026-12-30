@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "dependencies": {
+    "cf-fs": "^3.4.0"
+  },
+  "scripts": {
+    "prepare": "bun build --target bun --minify --external @reflink/reflink node_modules/cf-fs/scripts/main.ts --outfile internal/rpc/bin/cf-fs-rpc.js",
+    "gen": "go generate ./internal/rpc"
+  }
+}
