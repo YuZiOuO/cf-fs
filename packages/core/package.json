@@ -1,7 +1,7 @@
 {
   "name": "cf-fs",
   "version": "0.0.0-development",
-  "description": "A Cloudflare-native file storage service with WebDAV and browser access.",
+  "description": "Serverless POSIX-style filesystem on Cloudflare's free tier. Mount R2, S3, and Azure into one tree, with a native desktop app, Web UI, and WebDAV.",
   "license": "MIT",
   "type": "module",
   "repository": {
