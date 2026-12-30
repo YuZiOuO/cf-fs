@@ -82,7 +82,7 @@ func (a *App) signIn() {
 			if err != nil {
 				fail(err)
 			} else if !connected {
-				fail(errors.New(a.t("sign in is not complete")))
+				fail(errors.New(a.t("Sign in is not complete")))
 			} else {
 				a.applyAuth(session, connected, account, instances, nil)
 			}

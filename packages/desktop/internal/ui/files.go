@@ -228,7 +228,7 @@ func (a *App) files() {
 						if len(a.activeInstance().Mounts) == 0 {
 							native.Icon(iconDatabase).Style(s.Size(28), s.TextColor(colorSubtle))
 							native.Text(a.t("No storage mounted")).Style(s.FontSize(14), s.TextColor(s.Palette.Text))
-							native.Text(a.t("Mount an R2 or S3 bucket to start storing files.")).Style(s.FontSize(12), s.TextColor(colorSubtle))
+							native.Text(a.t("Mount storage to start storing files.")).Style(s.FontSize(12), s.TextColor(colorSubtle))
 							native.PrimaryButton(a.t("Add Mount")).Style(s.Margin(8, 0, 0, 0)).OnClick(func() { a.setModal(&modalState{kind: modalMounts}) })
 							return
 						}
@@ -400,9 +400,14 @@ func (a *App) fileRow(f *native.Store[backend.File]) {
 				native.Dynamic(func() {
 					for _, m := range a.activeInstance().Mounts {
 						if m.Path == f.Peek().Path {
-							c := s.Hex("#0D9488")
-							if strings.EqualFold(m.Kind, "R2") {
+							var c s.Color
+							switch strings.ToUpper(m.Kind) {
+							case "R2":
 								c = s.Hex("#F38020")
+							case "S3":
+								c = s.Hex("#0D9488")
+							case "AZURE":
+								c = s.Hex("#0078D4")
 							}
 							native.Text(m.Kind).Style(s.FontSize(10), s.FontWeight(s.Medium), s.TextColor(c), s.Padding(2, 5), s.Radius(8), s.Background(c.Alpha(0.12)))
 						}

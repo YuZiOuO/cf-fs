@@ -132,6 +132,9 @@ export const shell = {
           bashSchemas.mount.config.s3
             .omit({ accessKeyId: true, accessKeySecret: true })
             .extend({ path: z.string() }),
+          bashSchemas.mount.config.azure
+            .omit({ connectionString: true })
+            .extend({ path: z.string() }),
         ]),
       ),
     )
@@ -154,23 +157,32 @@ export const shell = {
             : [],
         ),
       );
-      return records.map((record) =>
-        record.config.type === "r2"
-          ? {
+      return records.map((record) => {
+        switch (record.config.type) {
+          case "r2":
+            return {
               path: record.path,
               type: "r2" as const,
               binding: record.config.binding,
               bucket:
                 r2Buckets.get(record.config.binding) ?? record.config.binding,
-            }
-          : {
+            };
+          case "s3":
+            return {
               path: record.path,
               type: "s3" as const,
               endpoint: record.config.endpoint,
               bucket: record.config.bucket,
               ...(record.config.region ? { region: record.config.region } : {}),
-            },
-      );
+            };
+          case "azure":
+            return {
+              path: record.path,
+              type: "azure" as const,
+              container: record.config.container,
+            };
+        }
+      });
     }),
   mount: bashProcedure
     .errors({
@@ -188,6 +200,10 @@ export const shell = {
           tag: z.string().min(1),
           path: z.string().min(1),
         }),
+        bashSchemas.mount.config.azure.extend({
+          tag: z.string().min(1),
+          path: z.string().min(1),
+        }),
       ]),
     )
     .output(
@@ -201,6 +217,9 @@ export const shell = {
         bashSchemas.mount.config.s3
           .omit({ accessKeyId: true, accessKeySecret: true })
           .extend({ path: z.string() }),
+        bashSchemas.mount.config.azure
+          .omit({ connectionString: true })
+          .extend({ path: z.string() }),
       ]),
     )
     .handler(async ({ context, input, errors }) => {
@@ -208,85 +227,103 @@ export const shell = {
       const { worker } = await context.getInstance(input.tag);
       const api = await bashCall(context, input.tag);
 
-      if (input.type === "r2") {
-        const { bindings = [] } =
-          await cloudflare.workers.scripts.scriptAndVersionSettings.get(
-            worker,
-            account,
-          );
-        const name = input.name ?? "default";
-        const bucket = `${worker}-${name}`;
-        if (!/^[a-z0-9][a-z0-9-]*$/.test(name) || bucket.length > 63)
-          throw errors.INVALID_BUCKET_NAME({
-            message: `Invalid R2 bucket name suffix "${name}" (use lowercase letters, digits, hyphens; max ${63 - worker.length - 1} chars).`,
-          });
-        const binding = `R2_${createHash("sha256").update(bucket).digest("hex").slice(0, 16)}`;
+      switch (input.type) {
+        case "r2": {
+          const { bindings = [] } =
+            await cloudflare.workers.scripts.scriptAndVersionSettings.get(
+              worker,
+              account,
+            );
+          const name = input.name ?? "default";
+          const bucket = `${worker}-${name}`;
+          if (!/^[a-z0-9][a-z0-9-]*$/.test(name) || bucket.length > 63)
+            throw errors.INVALID_BUCKET_NAME({
+              message: `Invalid R2 bucket name suffix "${name}" (use lowercase letters, digits, hyphens; max ${63 - worker.length - 1} chars).`,
+            });
+          const binding = `R2_${createHash("sha256").update(bucket).digest("hex").slice(0, 16)}`;
 
-        try {
-          await cloudflare.r2.buckets.get(bucket, account);
-        } catch (error) {
-          if (!(error instanceof Cloudflare.NotFoundError)) throw error;
-          await cloudflare.r2.buckets.create({ ...account, name: bucket });
-        }
-        await cloudflare.r2.buckets.lifecycle.update(bucket, {
-          ...account,
-          rules: [
-            {
-              id: "abort-incomplete-multipart",
-              enabled: true,
-              conditions: { prefix: "" },
-              abortMultipartUploadsTransition: {
-                condition: { type: "Age", maxAge: 24 * 60 * 60 },
+          try {
+            await cloudflare.r2.buckets.get(bucket, account);
+          } catch (error) {
+            if (!(error instanceof Cloudflare.NotFoundError)) throw error;
+            await cloudflare.r2.buckets.create({ ...account, name: bucket });
+          }
+          await cloudflare.r2.buckets.lifecycle.update(bucket, {
+            ...account,
+            rules: [
+              {
+                id: "abort-incomplete-multipart",
+                enabled: true,
+                conditions: { prefix: "" },
+                abortMultipartUploadsTransition: {
+                  condition: { type: "Age", maxAge: 24 * 60 * 60 },
+                },
               },
-            },
-          ],
-        });
+            ],
+          });
 
-        if (
-          !bindings.some((b) => b.type === "r2_bucket" && b.name === binding)
-        ) {
-          const form = new FormData();
-          form.set(
-            "settings",
-            JSON.stringify({
-              exports: workerConfig.exports,
-              bindings: [
-                ...bindings.map(({ name }) => ({ name, type: "inherit" })),
-                { name: binding, type: "r2_bucket", bucket_name: bucket },
-              ],
-            }),
-          );
-          await cloudflare.patch(
-            `/accounts/${account.account_id}/workers/scripts/${worker}/settings`,
-            { body: form },
-          );
+          if (
+            !bindings.some((b) => b.type === "r2_bucket" && b.name === binding)
+          ) {
+            const form = new FormData();
+            form.set(
+              "settings",
+              JSON.stringify({
+                exports: workerConfig.exports,
+                bindings: [
+                  ...bindings.map(({ name }) => ({ name, type: "inherit" })),
+                  { name: binding, type: "r2_bucket", bucket_name: bucket },
+                ],
+              }),
+            );
+            await cloudflare.patch(
+              `/accounts/${account.account_id}/workers/scripts/${worker}/settings`,
+              { body: form },
+            );
+          }
+
+          await api.mount({
+            path: input.path,
+            config: { type: "r2", binding },
+          });
+          return { path: input.path, type: "r2" as const, binding, bucket };
         }
-
-        await api.mount({
-          path: input.path,
-          config: { type: "r2", binding },
-        });
-        return { path: input.path, type: "r2" as const, binding, bucket };
+        case "s3": {
+          await api.mount({
+            path: input.path,
+            config: {
+              type: "s3",
+              endpoint: input.endpoint,
+              bucket: input.bucket,
+              accessKeyId: input.accessKeyId,
+              accessKeySecret: input.accessKeySecret,
+              ...(input.region ? { region: input.region } : {}),
+            },
+          });
+          return {
+            path: input.path,
+            type: "s3" as const,
+            endpoint: input.endpoint,
+            bucket: input.bucket,
+            ...(input.region ? { region: input.region } : {}),
+          };
+        }
+        case "azure": {
+          await api.mount({
+            path: input.path,
+            config: {
+              type: "azure",
+              connectionString: input.connectionString,
+              container: input.container,
+            },
+          });
+          return {
+            path: input.path,
+            type: "azure" as const,
+            container: input.container,
+          };
+        }
       }
-
-      await api.mount({
-        path: input.path,
-        config: {
-          type: "s3",
-          endpoint: input.endpoint,
-          bucket: input.bucket,
-          accessKeyId: input.accessKeyId,
-          accessKeySecret: input.accessKeySecret,
-          ...(input.region ? { region: input.region } : {}),
-        },
-      });
-      return {
-        path: input.path,
-        type: "s3" as const,
-        endpoint: input.endpoint,
-        bucket: input.bucket,
-        ...(input.region ? { region: input.region } : {}),
-      };
     }),
   umount: bashProcedure
     .input(bashSchemas.umount.input.extend({ tag: z.string().min(1) }))

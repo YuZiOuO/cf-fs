@@ -25,7 +25,7 @@ type Instance struct {
 }
 
 type Mount struct {
-	Path, Kind, Name, Bucket, Endpoint, AccessKeyID, AccessKeySecret, Region string
+	Path, Kind, Name, Bucket, Container, Endpoint, AccessKeyID, AccessKeySecret, Region, ConnectionString string
 }
 
 type Certificate struct {
@@ -216,7 +216,7 @@ func (b *Client) ListMounts(ctx context.Context, tag string) ([]Mount, error) {
 		return nil, err
 	}
 	var raw []struct {
-		Type, Path, Bucket, Binding, Endpoint, Region string
+		Type, Path, Bucket, Binding, Endpoint, Region, Container string
 	}
 	if err := json.Unmarshal(r.Body, &raw); err != nil {
 		return nil, err
@@ -228,6 +228,8 @@ func (b *Client) ListMounts(ctx context.Context, tag string) ([]Mount, error) {
 			mounts = append(mounts, Mount{Path: v.Path, Kind: "R2", Bucket: v.Bucket, Name: v.Binding})
 		case "s3":
 			mounts = append(mounts, Mount{Path: v.Path, Kind: "S3", Bucket: v.Bucket, Endpoint: v.Endpoint, Region: v.Region})
+		case "azure":
+			mounts = append(mounts, Mount{Path: v.Path, Kind: "Azure", Container: v.Container})
 		}
 	}
 	return mounts, nil
@@ -235,7 +237,8 @@ func (b *Client) ListMounts(ctx context.Context, tag string) ([]Mount, error) {
 
 func (b *Client) Mount(tag string, m Mount) error {
 	var body rpc.ShellMountJSONBody
-	if strings.EqualFold(m.Kind, "R2") {
+	switch strings.ToUpper(m.Kind) {
+	case "R2":
 		var name *string
 		if n := strings.TrimSpace(m.Name); n != "" {
 			name = &n
@@ -243,12 +246,16 @@ func (b *Client) Mount(tag string, m Mount) error {
 		if err := body.FromShellMountJSONBody0(rpc.ShellMountJSONBody0{Tag: tag, Path: m.Path, Type: "r2", Name: name}); err != nil {
 			return err
 		}
-	} else {
+	case "S3":
 		var region *string
 		if m.Region != "" {
 			region = &m.Region
 		}
 		if err := body.FromShellMountJSONBody1(rpc.ShellMountJSONBody1{Tag: tag, Path: m.Path, Type: "s3", Bucket: m.Bucket, Endpoint: m.Endpoint, AccessKeyId: m.AccessKeyID, AccessKeySecret: m.AccessKeySecret, Region: region}); err != nil {
+			return err
+		}
+	case "AZURE":
+		if err := body.FromShellMountJSONBody2(rpc.ShellMountJSONBody2{Tag: tag, Path: m.Path, Type: "azure", Container: m.Container, ConnectionString: m.ConnectionString}); err != nil {
 			return err
 		}
 	}

@@ -30,13 +30,20 @@ export async function ls(fs: VirtualFileSystem, path: string) {
 }
 
 export async function findmnt(fs: VirtualFileSystem) {
-  return (await fs.listMounts()).map(({ path, config }) => ({
-    path,
-    config:
-      config.type === "s3"
-        ? (({ accessKeySecret, ...rest }) => rest)(config)
-        : config,
-  }));
+  return (await fs.listMounts()).map(({ path, config }) => {
+    switch (config.type) {
+      case "r2":
+        return { path, config };
+      case "s3": {
+        const { accessKeySecret: _, ...rest } = config;
+        return { path, config: rest };
+      }
+      case "azure": {
+        const { connectionString: _, ...rest } = config;
+        return { path, config: rest };
+      }
+    }
+  });
 }
 
 export async function mkdir(
