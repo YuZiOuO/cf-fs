@@ -33,7 +33,8 @@
   "scripts": {
     "dev": "cf dev",
     "build": "cf build && bun build --target bun --minify --external @reflink/reflink scripts/main.ts --outfile dist/cli.js",
-    "prepack": "bun run build",
+    "prepack": "bun run build && cp ../../README.md README.md",
+    "postpack": "rm -f README.md",
     "test": "node test/litmus.ts"
   },
   "dependencies": {
