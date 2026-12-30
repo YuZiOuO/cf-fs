@@ -68,11 +68,20 @@ export const bashSchemas = {
         accessKeySecret: z.string().min(1),
         region: z.string().min(1).optional(),
       }),
+      azure: z.object({
+        type: z.literal("azure"),
+        connectionString: z.string().min(1),
+        container: z.string().min(1),
+      }),
     },
   ) => ({
     input: z.object({
       path: z.string().min(1),
-      config: z.discriminatedUnion("type", [config.r2, config.s3]),
+      config: z.discriminatedUnion("type", [
+        config.r2,
+        config.s3,
+        config.azure,
+      ]),
     }),
     config,
   }))(),
