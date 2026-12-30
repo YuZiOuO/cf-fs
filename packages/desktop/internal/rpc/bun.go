@@ -27,9 +27,6 @@ func findBun() string {
 	if p := filepath.Join(cmp.Or(cache, os.TempDir()), "cf-fs-desktop", "bun", exe); ok(p) {
 		return p
 	}
-	if os.Getenv("CF_FS_IGNORE_SYSTEM_BUN") != "" {
-		return ""
-	}
 	if p, err := exec.LookPath("bun"); err == nil && p != "" {
 		return p
 	}

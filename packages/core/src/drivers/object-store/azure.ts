@@ -126,7 +126,9 @@ export class AzureObjectStore implements ObjectStore {
     minPartSize: 5 * 1024 * 1024,
     create: async () => ({ uploadId: crypto.randomUUID() }),
     uploadPart: async (key, uploadId, partNumber, data, size) => {
-      const blockId = btoa(`${uploadId}-${String(partNumber).padStart(6, "0")}`);
+      const blockId = btoa(
+        `${uploadId}-${String(partNumber).padStart(6, "0")}`,
+      );
       await this.container
         .getBlockBlobClient(key)
         .stageBlock(
