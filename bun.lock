@@ -32,6 +32,7 @@
         "@hono/zod-validator": "^0.9.1",
         "@remix-run/lazy-file": "^5.0.9",
         "@remix-run/response": "^1.0.4",
+        "@smithy/fetch-http-handler": "^5.8.1",
         "@tus/server": "2.4.9",
         "@types/bun": "^1.4.5",
         "@types/express": "^5.0.6",

@@ -28,27 +28,16 @@ export default defineConfig({
       },
     },
     cloudflare(),
+    {
+      name: "cf-fs-ssr-conditions",
+      configResolved(config) {
+        const ssr = config.environments.ssr?.resolve;
+        if (ssr?.conditions)
+          ssr.conditions = ssr.conditions.filter((c) => c !== "browser");
+      },
+    },
   ],
   server: { cors: false },
-  resolve: {
-    alias: {
-      "@aws-sdk/xml-builder": "@aws-sdk/xml-builder/dist-cjs/index.js",
-    },
-  },
-  environments: {
-    ssr: {
-      resolve: {
-        mainFields: ["browser", "module", "main"],
-      },
-      optimizeDeps: {
-        rolldownOptions: {
-          resolve: {
-            aliasFields: [["browser"]],
-          },
-        },
-      },
-    },
-  },
   build: {
     minify: true,
     rolldownOptions: {

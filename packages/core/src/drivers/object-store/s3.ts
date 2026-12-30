@@ -10,6 +10,7 @@ import {
   S3ServiceException,
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
+import { FetchHttpHandler } from "@smithy/fetch-http-handler";
 import { InvalidConfigError } from "../errors";
 import type { ObjectStore } from "./interface";
 
@@ -42,6 +43,7 @@ export class S3ObjectStore implements ObjectStore {
     this.id = `s3:${origin}/${options.bucket}`;
     this.bucket = options.bucket;
     this.client = new S3Client({
+      requestHandler: new FetchHttpHandler(),
       requestChecksumCalculation: "WHEN_REQUIRED",
       responseChecksumValidation: "WHEN_REQUIRED",
       endpoint: options.endpoint,
