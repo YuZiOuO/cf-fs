@@ -256,7 +256,7 @@ func (a *App) instanceModal(update bool) {
 
 func (a *App) mountsModal() {
 	inst := native.Untrack(a.activeInstance)
-	a.modalTitle(a.t("Mounts"), a.t("Connect R2 or S3 storage to this instance."))
+	a.modalTitle(a.t("Mounts"), a.t("Connect storage to this instance."))
 	native.Text(a.t("CONNECTED STORAGE")).Style(sectionLabelStyle)
 	native.Dynamic(func() {
 		inst := a.activeInstance()
@@ -266,9 +266,14 @@ func (a *App) mountsModal() {
 		}
 		native.Column().Style(s.Gap(1), s.Radius(8), s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
 			for _, mount := range inst.Mounts {
-				c := s.Hex("#0D9488")
-				if strings.EqualFold(mount.Kind, "R2") {
+				var c s.Color
+				switch strings.ToUpper(mount.Kind) {
+				case "R2":
 					c = s.Hex("#F38020")
+				case "S3":
+					c = s.Hex("#0D9488")
+				case "AZURE":
+					c = s.Hex("#0078D4")
 				}
 				native.Row().Style(s.Padding(8, 10), s.Align(s.Center), s.Gap(8)).Children(func() {
 					native.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
@@ -276,8 +281,8 @@ func (a *App) mountsModal() {
 							native.Text(mount.Path).Style(s.FontSize(12), s.Font("monospace"), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
 							native.Text(mount.Kind).Style(s.FontSize(10), s.FontWeight(s.Medium), s.TextColor(c), s.Padding(1, 5), s.Radius(6), s.Background(c.Alpha(0.12)))
 						})
-						if mount.Bucket != "" {
-							native.Text(mount.Bucket).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(s.Palette.TextMuted), s.MaxLines(1))
+						if target := cmp.Or(mount.Bucket, mount.Container); target != "" {
+							native.Text(target).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(s.Palette.TextMuted), s.MaxLines(1))
 						}
 					})
 					a.actionButton(false, "unmount:"+mount.Path, a.t("Unmount"), func() {
@@ -292,12 +297,12 @@ func (a *App) mountsModal() {
 	mountPath, name := native.NewSignal(""), native.NewSignal("")
 	endpoint, bucket := native.NewSignal(""), native.NewSignal("")
 	accessID, secret := native.NewSignal(""), native.NewSignal("")
-	region := native.NewSignal("")
+	region, container, connStr := native.NewSignal(""), native.NewSignal(""), native.NewSignal("")
 	native.Column().Style(s.Gap(8), s.Margin(4, 0, 0, 0), s.Padding(12, 0, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
 		native.Row().Style(s.Align(s.Center)).Children(func() {
 			native.Text(a.t("ADD MOUNT")).Style(s.Grow(1), sectionLabelStyle)
 			native.Row().Style(s.Gap(4)).Children(func() {
-				for _, choice := range []string{"R2", "S3"} {
+				for _, choice := range []string{"R2", "S3", "Azure"} {
 					selected := func() bool { return kind.Get() == choice }
 					native.Button(a.t(choice)).OnClick(func() { kind.Set(choice) }).Style(
 						s.Height(24), s.Padding(0, 10), s.Radius(6), s.FontSize(11), s.BorderWidth(1), s.BorderColor(s.Transparent), s.Background(s.Transparent), s.TextColor(s.Palette.TextMuted), s.FontWeight(s.Medium), s.Hover(s.Background(s.Palette.SurfaceHover)),
@@ -306,44 +311,61 @@ func (a *App) mountsModal() {
 				}
 			})
 		})
-		native.Show(func() bool { return kind.Get() == "R2" }, func() {
-			native.Row().Style(s.Gap(8)).Children(func() {
-				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("MOUNT PATH", false, mountPath, false) })
-				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("BUCKET NAME", true, name, false) })
-			})
-		}, func() {
-			native.Row().Style(s.Gap(8)).Children(func() {
-				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("MOUNT PATH", false, mountPath, false) })
-				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("BUCKET", false, bucket, false) })
-			})
-			native.Row().Style(s.Gap(8)).Children(func() {
-				native.Column().Style(s.Grow(2), s.MinWidth(0)).Children(func() {
-					a.modalField("ENDPOINT", false, endpoint, false).OnFocusLeave(func() {
-						if v := strings.TrimSpace(endpoint.Peek()); v != "" && !strings.Contains(v, "://") {
-							endpoint.Set("https://" + v)
-						}
-					})
+		native.Dynamic(func() {
+			switch kind.Get() {
+			case "R2":
+				native.Row().Style(s.Gap(8)).Children(func() {
+					native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("MOUNT PATH", false, mountPath, false) })
+					native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("BUCKET NAME", true, name, false) })
 				})
-				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("REGION", true, region, false) })
-			})
-			native.Row().Style(s.Gap(8)).Children(func() {
-				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("ACCESS KEY ID", false, accessID, false) })
-				native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("ACCESS KEY SECRET", false, secret, true) })
-			})
+			case "S3":
+				native.Row().Style(s.Gap(8)).Children(func() {
+					native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("MOUNT PATH", false, mountPath, false) })
+					native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("BUCKET", false, bucket, false) })
+				})
+				native.Row().Style(s.Gap(8)).Children(func() {
+					native.Column().Style(s.Grow(2), s.MinWidth(0)).Children(func() {
+						a.modalField("ENDPOINT", false, endpoint, false).OnFocusLeave(func() {
+							if v := strings.TrimSpace(endpoint.Peek()); v != "" && !strings.Contains(v, "://") {
+								endpoint.Set("https://" + v)
+							}
+						})
+					})
+					native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("REGION", true, region, false) })
+				})
+				native.Row().Style(s.Gap(8)).Children(func() {
+					native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("ACCESS KEY ID", false, accessID, false) })
+					native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("ACCESS KEY SECRET", false, secret, true) })
+				})
+			case "Azure":
+				native.Row().Style(s.Gap(8)).Children(func() {
+					native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("MOUNT PATH", false, mountPath, false) })
+					native.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() { a.modalField("CONTAINER", false, container, false) })
+				})
+				a.modalField("CONNECTION STRING", false, connStr, true)
+			}
 		})
 	})
 	a.modalFooter("Close", 0, func() {
 		a.actionButton(true, "mount", a.t("Mount"), func() {
-			m := backend.Mount{Path: strings.TrimSpace(mountPath.Peek()), Kind: kind.Peek(), Name: strings.TrimSpace(name.Peek()), Endpoint: strings.TrimSpace(endpoint.Peek()), Bucket: strings.TrimSpace(bucket.Peek()), AccessKeyID: accessID.Peek(), AccessKeySecret: secret.Peek(), Region: strings.TrimSpace(region.Peek())}
+			m := backend.Mount{Path: strings.TrimSpace(mountPath.Peek()), Kind: kind.Peek(), Name: strings.TrimSpace(name.Peek()), Endpoint: strings.TrimSpace(endpoint.Peek()), Bucket: strings.TrimSpace(bucket.Peek()), Container: strings.TrimSpace(container.Peek()), AccessKeyID: accessID.Peek(), AccessKeySecret: secret.Peek(), Region: strings.TrimSpace(region.Peek()), ConnectionString: strings.TrimSpace(connStr.Peek())}
 			if m.Path == "" {
 				a.showError(a.t("Mount path is required"))
 				return
 			}
-			if m.Kind == "R2" {
+			switch m.Kind {
+			case "R2":
 				m.Bucket = inst.WorkerID + "-" + cmp.Or(m.Name, "default")
-			} else if m.Endpoint == "" || m.Bucket == "" {
-				a.showError(a.t("Enter endpoint and bucket"))
-				return
+			case "S3":
+				if m.Endpoint == "" || m.Bucket == "" {
+					a.showError(a.t("Enter endpoint and bucket"))
+					return
+				}
+			case "Azure":
+				if m.Container == "" || m.ConnectionString == "" {
+					a.showError(a.t("Enter container and connection string"))
+					return
+				}
 			}
 			instID := a.selectedInstance.Peek()
 			a.runTask("mount", func() error { return a.client.Mount(instID, m) }, func() {
