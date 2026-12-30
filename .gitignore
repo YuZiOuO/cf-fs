@@ -1,5 +1,11 @@
 # prod
 dist/
+*.exe
+cf-fs-desktop
+packages/desktop/internal/rpc/bin/
+packages/desktop/internal/rpc/openapi.json
+packages/desktop/internal/rpc/client_gen.go
+shots/
 
 # dev
 .yarn/

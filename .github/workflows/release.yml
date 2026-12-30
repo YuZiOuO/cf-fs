@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    branches: [main, canary]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.new_release_version }}
+      tag: ${{ steps.release.outputs.new_release_git_tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - parallel:
+          - uses: oven-sh/setup-bun@v2
+          - uses: actions/setup-node@v7
+      - run: bun install --frozen-lockfile
+      - id: release
+        uses: cycjimmy/semantic-release-action@v4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  desktop:
+    needs: core
+    if: needs.core.outputs.tag != ''
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/desktop
+    steps:
+      - uses: actions/checkout@v7
+      - parallel:
+          - uses: oven-sh/setup-bun@v2
+          - uses: actions/setup-go@v5
+            with:
+              go-version-file: packages/desktop/go.mod
+      - name: Prepare RPC client
+        run: bun install --frozen-lockfile && bun --filter cf-fs build && bun run gen
+      - parallel:
+          - name: Build Linux
+            run: GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${{ needs.core.outputs.version }}" -o cf-fs-desktop-linux-amd64
+          - name: Build Windows
+            run: GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${{ needs.core.outputs.version }} -H=windowsgui" -o cf-fs-desktop-windows-amd64.exe
+          - name: Build macOS
+            run: GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.version=${{ needs.core.outputs.version }}" -o cf-fs-desktop-darwin-arm64
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.core.outputs.tag }}
+          files: packages/desktop/cf-fs-desktop-*
