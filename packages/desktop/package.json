@@ -1,0 +1,10 @@
+{
+  "name": "cf-fs-desktop",
+  "private": true,
+  "dependencies": {
+    "cf-fs": "workspace:*"
+  },
+  "scripts": {
+    "gen": "go generate ./internal/rpc"
+  }
+}

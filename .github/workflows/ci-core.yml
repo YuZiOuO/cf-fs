@@ -1,0 +1,20 @@
+name: CI (core)
+
+on: [push, pull_request]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile && bun run build
+      - parallel:
+          - run: bun fmt --check
+          - run: bun lint
+          - run: bun check
+          - name: Run Litmus
+            run: sudo apt-get update && sudo apt-get install -y --no-install-recommends litmus && bun run test
