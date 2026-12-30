@@ -28,6 +28,7 @@ jobs:
         uses: cycjimmy/semantic-release-action@v8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          npm_config_workspaces_update: false
 
   desktop:
     needs: core
