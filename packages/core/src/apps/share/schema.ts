@@ -19,14 +19,14 @@ export const shareSchemas = {
     }),
     output: z.object({
       token: z.string(),
-      exp: z.number(),
+      exp: z.int(),
     }),
   },
   list: {
     output: z.array(
       z.object({
         paths: z.array(z.string()),
-        exp: z.number(),
+        exp: z.int(),
       }),
     ),
   },

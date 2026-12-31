@@ -46,7 +46,7 @@
     "cloudflare": "^7.3.0",
     "commander": "^15.1.0",
     "hono": "^5.0.6",
-    "ipull": "^4.0.3",
+    "ipull": "4.0.4",
     "node-forge": "^1.5.0",
     "tus-js-client": "4.3.1",
     "unix-permissions": "^6.0.2",

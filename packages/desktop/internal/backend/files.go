@@ -141,7 +141,7 @@ func (b *Client) ListShares(ctx context.Context, tag string) ([]Share, error) {
 		return nil, errors.New("empty shares response")
 	}
 	return lo.Map(*r.JSON200, func(item struct {
-		Exp   float32  `json:"exp"`
+		Exp   int      `json:"exp"`
 		Paths []string `json:"paths"`
 	}, _ int) Share {
 		return Share{Paths: item.Paths, Exp: time.Unix(int64(item.Exp), 0)}

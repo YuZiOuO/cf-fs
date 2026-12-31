@@ -1,0 +1,27 @@
+diff --git a/dist/download/download-engine/download-file/download-engine-file.js b/dist/download/download-engine/download-file/download-engine-file.js
+index 1111111..2222222 100644
+--- a/dist/download/download-engine/download-file/download-engine-file.js
++++ b/dist/download/download-engine/download-file/download-engine-file.js
+@@ -304,8 +304,8 @@ export default class DownloadEngineFile extends EventEmitter {
+         }
+         this._closed = true;
+         this._activeProgram?.abort();
+-        await this.options.onCloseAsync?.();
+         await this.options.writeStream.close();
++        await this.options.onCloseAsync?.();
+         await this.options.fetchStream.close();
+         this.emit("closed");
+     }
+diff --git a/dist/download/download-engine/download-file/download-programs/base-download-program.js b/dist/download/download-engine/download-file/download-programs/base-download-program.js
+index 1111111..2222222 100644
+--- a/dist/download/download-engine/download-file/download-programs/base-download-program.js
++++ b/dist/download/download-engine/download-file/download-programs/base-download-program.js
+@@ -26,7 +26,7 @@ export default class BaseDownloadProgram {
+         this.parallelStreams = this._activeDownloads.length + 1;
+     }
+     decParallelStreams() {
+-        this.parallelStreams = this._activeDownloads.length - 1;
++        this.parallelStreams = Math.max(1, this._activeDownloads.length - 1);
+     }
+     waitForStreamToEnd() {
+         return Promise.race(this._activeDownloads);

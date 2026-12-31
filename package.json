@@ -3,6 +3,7 @@
   "private": true,
   "workspaces": ["packages/*"],
   "patchedDependencies": {
+    "ipull@4.0.4": "patches/ipull@4.0.4.patch",
     "nephele@1.0.0-alpha.74": "patches/nephele@1.0.0-alpha.74.patch"
   }
 }
