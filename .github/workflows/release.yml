@@ -29,6 +29,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           npm_config_workspaces_update: false
+      - if: steps.release.outputs.new_release_git_tag != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli
+          path: packages/core/dist/cli.js
 
   desktop:
     needs: core
@@ -45,11 +50,12 @@ jobs:
             with:
               go-version-file: packages/desktop/go.mod
               cache-dependency-path: packages/desktop/go.sum
+          - uses: actions/download-artifact@v4
+            with:
+              name: cli
+              path: packages/core/dist
       - name: Prepare RPC client
-        run: |
-          bun install --frozen-lockfile
-          bun --cwd ../core pm pkg set version="${{ needs.core.outputs.version }}"
-          bun --filter cf-fs build && bun run gen
+        run: bun install --frozen-lockfile && bun run gen
       - parallel:
           - name: Build Linux
             run: GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${{ needs.core.outputs.version }}" -o cf-fs-desktop-linux-amd64
