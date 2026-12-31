@@ -44,6 +44,7 @@ jobs:
           - uses: actions/setup-go@v5
             with:
               go-version-file: packages/desktop/go.mod
+              cache-dependency-path: packages/desktop/go.sum
       - name: Prepare RPC client
         run: bun install --frozen-lockfile && bun --filter cf-fs build && bun run gen
       - parallel:
