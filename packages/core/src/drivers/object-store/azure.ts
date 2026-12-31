@@ -13,7 +13,7 @@ const fetchHttpClient: IHttpClient = {
       method: request.method,
       headers: request.headers.rawHeaders(),
       body: (typeof request.body === "function"
-        ? request.body()
+        ? (request.body as () => BodyInit | undefined)()
         : request.body) as BodyInit | undefined,
       signal: request.abortSignal as AbortSignal | undefined,
     });
@@ -83,7 +83,7 @@ export class AzureObjectStore implements ObjectStore {
       .upload(
         size === 0
           ? new Uint8Array()
-          : (data.pipeThrough(new FixedLengthStream(size)) as never),
+          : data.pipeThrough(new FixedLengthStream(size)),
         size,
       );
   }
@@ -124,7 +124,7 @@ export class AzureObjectStore implements ObjectStore {
 
   readonly multipart: NonNullable<ObjectStore["multipart"]> = {
     minPartSize: 5 * 1024 * 1024,
-    create: async () => ({ uploadId: crypto.randomUUID() }),
+    create: () => Promise.resolve({ uploadId: crypto.randomUUID() }),
     uploadPart: async (key, uploadId, partNumber, data, size) => {
       const blockId = btoa(
         `${uploadId}-${String(partNumber).padStart(6, "0")}`,
@@ -133,7 +133,7 @@ export class AzureObjectStore implements ObjectStore {
         .getBlockBlobClient(key)
         .stageBlock(
           blockId,
-          data.pipeThrough(new FixedLengthStream(size)) as never,
+          data.pipeThrough(new FixedLengthStream(size)),
           size,
         );
       return { partNumber, etag: blockId };
