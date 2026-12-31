@@ -183,10 +183,18 @@ mount
     }
     console.log("PATH\tTYPE\tTARGET");
     for (const record of records) {
-      const target =
-        record.type === "r2"
-          ? record.bucket
-          : `${record.endpoint}/${record.bucket}`;
+      let target: string;
+      switch (record.type) {
+        case "r2":
+          target = record.bucket;
+          break;
+        case "s3":
+          target = `${record.endpoint}/${record.bucket}`;
+          break;
+        case "azure":
+          target = record.container;
+          break;
+      }
       console.log(`${record.path}\t${record.type}\t${target}`);
     }
   });
@@ -197,15 +205,16 @@ mount
     "Mount a managed R2 bucket (creates bucket and binding if needed)",
   )
   .action(async (tag: string, path: string, name: string = "default") => {
-    const { bucket } = await client!.shell.mount({
+    const result = await client!.shell.mount({
       tag,
       path,
       type: "r2",
       name,
     });
-    console.log(
-      `Mounted r2:${bucket} at ${path} (changes may take a few seconds to take effect)`,
-    );
+    if (result.type === "r2")
+      console.log(
+        `Mounted r2:${result.bucket} at ${path} (changes may take a few seconds to take effect)`,
+      );
   });
 
 mount
@@ -232,6 +241,28 @@ mount
       console.log(
         `Mounted s3:${options.endpoint}/${options.bucket} at ${path}`,
       );
+    },
+  );
+
+mount
+  .command("azure <tag> <path>")
+  .description("Mount an Azure Blob Storage container")
+  .requiredOption(
+    "--connection-string <string>",
+    "Azure Storage connection string",
+  )
+  .requiredOption("--container <name>", "Azure Blob Storage container name")
+  .action(
+    async (
+      tag: string,
+      path: string,
+      options: {
+        connectionString: string;
+        container: string;
+      },
+    ) => {
+      await client!.shell.mount({ tag, path, type: "azure", ...options });
+      console.log(`Mounted azure:${options.container} at ${path}`);
     },
   );
 
