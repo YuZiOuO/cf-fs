@@ -5,7 +5,7 @@ go 1.27.3
 require (
 	github.com/VividCortex/ewma v1.2.0
 	github.com/dustin/go-humanize v1.1.0
-	github.com/egoist/mygo v1.0.0-beta.16
+	github.com/egoist/mygo v1.0.0-beta.17
 	github.com/oapi-codegen/runtime v1.10.1
 	github.com/samber/lo v1.53.0
 	github.com/tmaxmax/go-sse v0.12.0
