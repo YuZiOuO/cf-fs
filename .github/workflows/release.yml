@@ -46,7 +46,10 @@ jobs:
               go-version-file: packages/desktop/go.mod
               cache-dependency-path: packages/desktop/go.sum
       - name: Prepare RPC client
-        run: bun install --frozen-lockfile && bun --filter cf-fs build && bun run gen
+        run: |
+          bun install --frozen-lockfile
+          bun --cwd ../core pm pkg set version="${{ needs.core.outputs.version }}"
+          bun --filter cf-fs build && bun run gen
       - parallel:
           - name: Build Linux
             run: GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${{ needs.core.outputs.version }}" -o cf-fs-desktop-linux-amd64
