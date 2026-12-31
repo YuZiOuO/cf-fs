@@ -330,7 +330,7 @@ func (a *App) View() {
 	}, nil)
 	a.restoreAuth()
 	go func() {
-		resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("https://api.github.com/repos/YuZiOuO/cf-fs-desktop/releases/latest")
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("https://api.github.com/repos/YuZiOuO/cf-fs/releases/latest")
 		if err != nil {
 			return
 		}
